@@ -2944,7 +2944,6 @@ function BalSection({ lid, sec, open, onToggle }) {
   };
   return html`<div className=${'bal-sec' + (open ? ' open' : '')} id=${'bal-sec-' + sec}>
     <button className="bal-sec-head" onClick=${onToggle} aria-expanded=${open}>
-      <span className="bal-sec-num">${sec + 1}</span>
       <b>${t('balS' + sec)}</b>
       <span className="bal-sec-meta">${rows.length ? t('balMeta', { n: rows.length, w: total }) : t('balEmpty')}</span>
       <span className=${'chev' + (open ? ' chev-open' : '')} aria-hidden="true">⌄</span>
