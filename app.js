@@ -861,6 +861,16 @@ function setMediaMeta(id, course) {
   } catch (e) {}
 }
 setMediaMeta(null);
+// عنوان مؤقت على شاشة القفل (محايد أيضًا) يوضّح سبب توقف الصوت
+function setMediaNote(text) {
+  if (!('mediaSession' in navigator)) return;
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: text, artist: t('mediaCourse'), album: '',
+      artwork: [{ src: 'icon-192-v2.png', sizes: '192x192', type: 'image/png' }, { src: 'icon-512-v2.png', sizes: '512x512', type: 'image/png' }],
+    });
+  } catch (e) {}
+}
 
 // حالة الراديو كما تُعرض: البث الحي، أو اللقاء المتأخر إذا أوقفه المستمع
 function radioView(player, mode, now) {
@@ -2858,6 +2868,8 @@ const FAST_TOLD_KEY = 'sil_unlock_told';
 // «ميزان القرار»: تمرين يكتب فيه المستمع مع الكوتش
 // prompts: الأوقات التي يطلب فيها الكوتش الكتابة لكل قسم (بالثواني)، compare: وقت المقارنة بين الجانبين
 // الجانب الأيمن = القسمان 0 و1، والأيسر = 2 و3
+// يمشي التمرين بالترتيب حتى لا يعرف المستمع ما سيأتي: يظهر كل قسم إذا كُتب فيه أو بلغ التشغيل وقته،
+// ولا يظهر الجانبان والميزان إلا بعد الكتابة في الأقسام الأربعة وبلوغ وقت المقارنة (أو رؤيته من قبل)
 // =====================
 const BALANCE = { L02: { prompts: [1739, 2921, 3654, 4329], compare: 4870 } };
 const BAL_PROMPT_SPAN = 600;          // تبقى رسالة الكتابة ظاهرة هذه المدة أو حتى الرسالة التالية
@@ -2871,8 +2883,22 @@ function balStage(cfg, time) {
   return -1;
 }
 const balSum = (lid, sec) => notes.balList(lid, sec).reduce((a, r) => a + r.w, 0);
+const balHas = (lid, sec) => notes.balList(lid, sec).length > 0;
+const balDone = (lid) => [0, 1, 2, 3].every(s => balHas(lid, s));
+const balSeen = (lid) => !!(storage.getJSON(BAL_SEEN_KEY) || {})[lid];
+function balMarkSeen(lid) {
+  const m = storage.getJSON(BAL_SEEN_KEY) || {};
+  if (!m[lid]) { m[lid] = 1; storage.setJSON(BAL_SEEN_KEY, m); }
+}
+// حالة التمرين عند موضع التشغيل: الأقسام الظاهرة، وهل يظهر الميزان
+function balView(lid, cfg, pos) {
+  const done = balDone(lid);
+  const secs = [0, 1, 2, 3].filter(s => done || balHas(lid, s) || pos >= cfg.prompts[s]);
+  const reveal = done && (pos >= cfg.compare || balSeen(lid));
+  return { done, secs, reveal };
+}
 
-function BalancePrompt({ stage, playing, onPause, onGo }) {
+function BalancePrompt({ stage, onGo }) {
   const compare = stage === 4;
   return html`<div className=${'bal-prompt' + (compare ? ' is-compare' : '')} role="status">
     <button className="bal-prompt-main" onClick=${onGo}>
@@ -2882,7 +2908,6 @@ function BalancePrompt({ stage, playing, onPause, onGo }) {
         <b>${compare ? t('balCompare') : t('balS' + stage)}</b>
       </span>
     </button>
-    ${playing && html`<button className="bal-prompt-pause" onClick=${onPause} aria-label=${t('pause')}><${Icon} name="pause" size=${15} /></button>`}
   </div>`;
 }
 
@@ -2940,16 +2965,9 @@ function BalSection({ lid, sec, open, onToggle }) {
   </div>`;
 }
 
-function BalResult({ lid, revealed, onReveal }) {
+function BalResult({ lid }) {
   const right = balSum(lid, 0) + balSum(lid, 1);
   const left = balSum(lid, 2) + balSum(lid, 3);
-  const all = [0, 1, 2, 3].every(s => notes.balList(lid, s).length > 0);
-  if (!revealed) {
-    return html`<div className="bal-result pending" id="bal-result">
-      ${all ? html`<button className="cta bal-compare" onClick=${onReveal}><${Icon} name="scale" size=${17} />${t('balCompare')}</button>`
-        : html`<p className="bal-need">${t('balNeedAll')}</p>`}
-    </div>`;
-  }
   const max = Math.max(right, left) || 1;
   const tilt = Math.max(-12, Math.min(12, ((right - left) / max) * 12));
   const win = right > left;
@@ -2972,38 +2990,32 @@ function BalResult({ lid, revealed, onReveal }) {
   </div>`;
 }
 
-function BalanceCard({ lid, stage }) {
+function BalanceCard({ lid, stage, view }) {
   const [, force] = useState(0);
   useEffect(() => notes.subscribe(() => force(x => x + 1)), []);
   const [openSec, setOpenSec] = useState(null);
-  const [revealed, setRevealed] = useState(() => !!(storage.getJSON(BAL_SEEN_KEY) || {})[lid]);
-  const reveal = () => {
-    const m = storage.getJSON(BAL_SEEN_KEY) || {};
-    m[lid] = 1; storage.setJSON(BAL_SEEN_KEY, m);
-    setRevealed(true);
-  };
-  // عند وصول الكوتش إلى قسم: يُفتح وحده، وعند المقارنة: يظهر الميزان
-  useEffect(() => {
-    if (stage >= 0 && stage <= 3) setOpenSec(stage);
-    if (stage === 4) { setOpenSec(null); reveal(); }
-  }, [stage]);
+  // عند وصول الكوتش إلى قسم: يُفتح وحده
+  useEffect(() => { if (stage >= 0 && stage <= 3) setOpenSec(stage); if (stage === 4) setOpenSec(null); }, [stage]);
+  useEffect(() => { if (view.reveal) balMarkSeen(lid); }, [view.reveal]);
+  if (!view.secs.length) return null;
+  const sec = (s) => html`<${BalSection} key=${s} lid=${lid} sec=${s} open=${openSec === s}
+    onToggle=${() => setOpenSec(o => (o === s ? null : s))} />`;
   const side = (k) => {
     const secs = k ? [2, 3] : [0, 1];
-    const sum = secs.reduce((a, s) => a + balSum(lid, s), 0);
+    const sum = secs.reduce((a, x) => a + balSum(lid, x), 0);
     return html`<div className=${'bal-side ' + (k ? 'side-l' : 'side-r')}>
       <div className="bal-side-head"><span>${t(k ? 'balLeft' : 'balRight')}</span><b>${sum}</b></div>
-      ${secs.map(s => html`<${BalSection} key=${s} lid=${lid} sec=${s} open=${openSec === s}
-        onToggle=${() => setOpenSec(o => (o === s ? null : s))} />`)}
+      ${secs.map(sec)}
     </div>`;
   };
-  return html`<section className="bal" id="bal">
+  return html`<section className=${'bal' + (view.reveal ? ' revealed' : '')} id="bal">
     <div className="bal-head">
-      <span className="bal-head-ico"><${Icon} name="scale" size=${18} /></span>
-      <div><b>${t('balTitle')}</b><small>${t('balHint')}</small></div>
+      <span className="bal-head-ico"><${Icon} name=${view.reveal ? 'scale' : 'note'} size=${18} /></span>
+      <div><b>${t(view.reveal ? 'balTitle' : 'balTitleWrite')}</b><small>${t('balHint')}</small></div>
     </div>
-    ${side(0)}
-    ${side(1)}
-    <${BalResult} lid=${lid} revealed=${revealed} onReveal=${reveal} />
+    ${view.reveal
+      ? html`<${React.Fragment}>${side(0)}${side(1)}<${BalResult} lid=${lid} /><//>`
+      : html`<div className="bal-flat">${view.secs.map(sec)}</div>`}
     <p className="bal-private"><${Icon} name="lock" size=${12} />${t('balPrivate')}</p>
   </section>`;
 }
@@ -3059,7 +3071,26 @@ function LecturePage({ id, variant, player }) {
   const rp = progress.roundPct(id);
   const prev = lecturePrev(id, variant), next = lectureNext(id, variant);
   const balCfg = !fast && BALANCE[id];
-  const balAt = balCfg && current ? balStage(balCfg, time) : -1;
+  const balV = balCfg ? balView(id, balCfg, time) : null;
+  const balRaw = balCfg && current ? balStage(balCfg, time) : -1;
+  // رسالة القسم تظهر في وقته ما دام التمرين لم يكتمل، ورسالة المقارنة عند ظهور الميزان
+  const balAt = balRaw >= 0 && balRaw <= 3 && !balV.done ? balRaw : balRaw === 4 && balV.done ? 4 : -1;
+  // يتوقف الصوت مرة عند بلوغ وقت قسم لم يُكتب فيه أثناء التشغيل العادي (لا عند القفز)، ليلتفت المستمع إلى الشاشة
+  const balPrev = useRef(null);
+  const balPausedRef = useRef(false);
+  useEffect(() => {
+    if (!balCfg) return;
+    const prevT = balPrev.current;
+    balPrev.current = active ? time : null;
+    if (!active) return;
+    if (balPausedRef.current) { balPausedRef.current = false; setMediaMeta(id, true); }
+    if (prevT == null || time < prevT || time - prevT > 3) return;
+    const crossed = (m) => prevT < m && time >= m;
+    let note = null;
+    balCfg.prompts.forEach((m, s) => { if (crossed(m) && !balV.done && !balHas(id, s)) note = t('balPromptWrite'); });
+    if (crossed(balCfg.compare) && balV.done && !balSeen(id)) note = t('balPromptCompare');
+    if (note) { player.toggleLecture(id, variant); balPausedRef.current = true; setTimeout(() => setMediaNote(note), 300); }
+  }, [time, active]);
   const goBal = () => {
     const el = document.getElementById(balAt === 4 ? 'bal-result' : 'bal-sec-' + balAt);
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -3187,11 +3218,11 @@ function LecturePage({ id, variant, player }) {
 
         <${StatusLine} active=${active} status=${status} onRetry=${player.retry} />
         ${current && player.slowNet === id && html`<${SlowNetHint} id=${id} onClose=${player.hideSlowNet} />`}
-        ${balAt >= 0 && html`<${BalancePrompt} stage=${balAt} playing=${active} onPause=${() => player.toggleLecture(id, variant)} onGo=${goBal} />`}
+        ${balAt >= 0 && html`<${BalancePrompt} stage=${balAt} onGo=${goBal} />`}
         ${!fast && html`<${LectureInfoBox} lid=${id} maxSec=${lec.normal} onTime=${jumpTo} />`}
       </div>
     </div>
-    ${balCfg && html`<${BalanceCard} lid=${id} stage=${balAt} />`}
+    ${balCfg && html`<${BalanceCard} lid=${id} stage=${balAt} view=${balV} />`}
     <${NotesBox} id=${id} getTime=${getTime} onTime=${jumpTo} readOnly=${fast} />
     ${!fast && (online
       ? html`<${CommentsBox} lid=${id} list=${comments} getTime=${getTime} onTime=${jumpTo} />`
