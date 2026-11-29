@@ -1043,6 +1043,8 @@ const ICON_PATHS = {
   eye: html`<g><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"></path><circle cx="12" cy="12" r="3"></circle></g>`,
   eyeOff: html`<g><path d="M17.94 17.94A10.07 10.07 0 0 1 12 19c-7 0-11-7-11-7a18.45 18.45 0 0 1 5.06-5.94"></path><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 7 11 7a18.5 18.5 0 0 1-2.16 3.19"></path><path d="M1 1l22 22"></path></g>`,
   key: html`<g><circle cx="7.5" cy="15.5" r="4.5"></circle><path d="M10.7 12.3L20 3"></path><path d="M16 7l3 3"></path><path d="M14 9l2 2"></path></g>`,
+  scale: html`<g><path d="M12 4v16M7 20h10M5 7h14"></path><path d="M5 7l-3 6a3 3 0 0 0 6 0zM19 7l-3 6a3 3 0 0 0 6 0z"></path></g>`,
+  x: html`<path d="M6 6l12 12M18 6L6 18"></path>`,
   crown: html`<path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5z"></path>`,
   leaf: html`<g><path d="M6 18C6 10 11 5.5 19 5c.2 8-4.6 13-12 13z"></path><path d="M6 18c2.6-3.6 5.4-6.2 9-8.4"></path></g>`,
   user: html`<g><circle cx="12" cy="8" r="4"></circle><path d="M4 21c0-4 4-6 8-6s8 2 8 6"></path></g>`,
@@ -2852,6 +2854,194 @@ function SlowNetHint({ id, onClose }) {
 }
 
 const FAST_TOLD_KEY = 'sil_unlock_told';
+// =====================
+// «ميزان القرار»: تمرين يكتب فيه المستمع مع الكوتش
+// prompts: الأوقات التي يطلب فيها الكوتش الكتابة لكل قسم (بالثواني)، compare: وقت المقارنة بين الجانبين
+// الجانب الأيمن = القسمان 0 و1، والأيسر = 2 و3
+// =====================
+const BALANCE = { L02: { prompts: [1739, 2921, 3654, 4329], compare: 4870 } };
+const BAL_PROMPT_SPAN = 600;          // تبقى رسالة الكتابة ظاهرة هذه المدة أو حتى الرسالة التالية
+const BAL_SEEN_KEY = 'afaf_bal_seen_v1';
+// المرحلة الحالية: 0..3 قسم الكتابة، 4 المقارنة، -1 لا شيء
+function balStage(cfg, time) {
+  const marks = [...cfg.prompts, cfg.compare];
+  for (let i = marks.length - 1; i >= 0; i--) {
+    if (time >= marks[i]) return time < marks[i] + BAL_PROMPT_SPAN ? i : -1;
+  }
+  return -1;
+}
+const balSum = (lid, sec) => notes.balList(lid, sec).reduce((a, r) => a + r.w, 0);
+
+function BalancePrompt({ stage, playing, onPause, onGo }) {
+  const compare = stage === 4;
+  return html`<div className=${'bal-prompt' + (compare ? ' is-compare' : '')} role="status">
+    <button className="bal-prompt-main" onClick=${onGo}>
+      <span className="bal-prompt-ico"><${Icon} name=${compare ? 'scale' : 'note'} size=${17} /></span>
+      <span className="bal-prompt-text">
+        <small>${t(compare ? 'balPromptCompare' : 'balPromptWrite')}</small>
+        <b>${compare ? t('balCompare') : t('balS' + stage)}</b>
+      </span>
+    </button>
+    ${playing && html`<button className="bal-prompt-pause" onClick=${onPause} aria-label=${t('pause')}><${Icon} name="pause" size=${15} /></button>`}
+  </div>`;
+}
+
+function BalRow({ lid, row, n, picking, onPick }) {
+  const [val, setVal] = useState(row.x);
+  useEffect(() => setVal(row.x), [row.x]);
+  const save = () => { if (val.trim() !== row.x) notes.balSet(lid, row.id, { x: val }); };
+  const keep = (e) => e.preventDefault();     // لا يُغلق لوحة المفاتيح عند الضغط على الأزرار
+  return html`<li className=${'bal-row' + (picking ? ' picking' : '')}>
+    <div className="bal-line">
+      <span className="bal-n">${n}</span>
+      <input className="bal-text" value=${val} maxLength=${120} enterKeyHint="done"
+        onInput=${e => setVal(e.target.value)} onBlur=${save}
+        onKeyDown=${e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }} />
+      <button className="bal-del" onMouseDown=${keep} onClick=${() => notes.balRemove(lid, row.id)} aria-label=${t('delete')}><${Icon} name="x" size=${13} /></button>
+      <button className=${'bal-w' + (row.w ? '' : ' unset')} onMouseDown=${keep} onClick=${onPick} aria-label=${t('balWeight')}>${row.w || '؟'}</button>
+    </div>
+    ${picking && html`<div className="bal-pick" role="group" aria-label=${t('balWeight')}>
+      ${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(w => html`<button key=${w} className=${w === row.w ? 'on' : ''} onMouseDown=${keep}
+        onClick=${() => { notes.balSet(lid, row.id, { w }); onPick(null); }}>${w}</button>`)}
+    </div>`}
+  </li>`;
+}
+
+function BalSection({ lid, sec, open, onToggle }) {
+  const rows = notes.balList(lid, sec);
+  const total = rows.reduce((a, r) => a + r.w, 0);
+  const [text, setText] = useState('');
+  const [picking, setPicking] = useState(null);
+  const full = rows.length >= BAL_MAX_ROWS;
+  const add = () => {
+    const id = notes.balAdd(lid, sec, text);
+    if (id) { setText(''); setPicking(id); }
+  };
+  return html`<div className=${'bal-sec' + (open ? ' open' : '')} id=${'bal-sec-' + sec}>
+    <button className="bal-sec-head" onClick=${onToggle} aria-expanded=${open}>
+      <span className="bal-sec-num">${sec + 1}</span>
+      <b>${t('balS' + sec)}</b>
+      <span className="bal-sec-meta">${rows.length ? t('balMeta', { n: rows.length, w: total }) : t('balEmpty')}</span>
+      <span className=${'chev' + (open ? ' chev-open' : '')} aria-hidden="true">⌄</span>
+    </button>
+    ${open && html`<div className="bal-sec-body">
+      ${rows.length > 0 && html`<ol className="bal-rows">
+        ${rows.map((r, i) => html`<${BalRow} key=${r.id} lid=${lid} row=${r} n=${i + 1}
+          picking=${picking === r.id} onPick=${(v) => setPicking(v === undefined || (v && v.nativeEvent) ? (picking === r.id ? null : r.id) : v)} />`)}
+      </ol>`}
+      ${full ? html`<p className="bal-full">${t('balFull')}</p>`
+        : html`<form className="bal-add" onSubmit=${e => { e.preventDefault(); add(); }}>
+          <span className="bal-n">${rows.length + 1}</span>
+          <input value=${text} maxLength=${120} placeholder=${t('balQ' + sec)} enterKeyHint="enter"
+            onInput=${e => setText(e.target.value)} />
+          ${text.trim() && html`<button type="submit" className="bal-add-btn" onMouseDown=${e => e.preventDefault()} aria-label=${t('balAdd')}><${Icon} name="plus" size=${16} /></button>`}
+        </form>`}
+    </div>`}
+  </div>`;
+}
+
+function BalResult({ lid, revealed, onReveal }) {
+  const right = balSum(lid, 0) + balSum(lid, 1);
+  const left = balSum(lid, 2) + balSum(lid, 3);
+  const all = [0, 1, 2, 3].every(s => notes.balList(lid, s).length > 0);
+  if (!revealed) {
+    return html`<div className="bal-result pending" id="bal-result">
+      ${all ? html`<button className="cta bal-compare" onClick=${onReveal}><${Icon} name="scale" size=${17} />${t('balCompare')}</button>`
+        : html`<p className="bal-need">${t('balNeedAll')}</p>`}
+    </div>`;
+  }
+  const max = Math.max(right, left) || 1;
+  const tilt = Math.max(-12, Math.min(12, ((right - left) / max) * 12));
+  const win = right > left;
+  return html`<div className="bal-result" id="bal-result">
+    <svg className="bal-svg" viewBox="0 0 220 84" aria-hidden="true">
+      <path d="M104 80h12l-6-62z" className="bal-post" />
+      <g className="bal-beam" style=${{ transform: 'rotate(' + tilt + 'deg)' }}>
+        <line x1="30" y1="18" x2="190" y2="18" />
+        <line x1="40" y1="18" x2="40" y2="42" className="bal-str" /><line x1="180" y1="18" x2="180" y2="42" className="bal-str" />
+        <path d="M18 42h44a22 10 0 0 1-44 0z" className="pan-l" />
+        <path d="M158 42h44a22 10 0 0 1-44 0z" className="pan-r" />
+      </g>
+      <circle cx="110" cy="18" r="4" className="bal-pin" />
+    </svg>
+    <div className="bal-totals">
+      <div className="bal-total r"><b>${right}</b><small>${t('balGain')}</small><span>${t('balS0')} + ${t('balS1')}</span></div>
+      <div className="bal-total l"><b>${left}</b><small>${t('balPrice')}</small><span>${t('balS2')} + ${t('balS3')}</span></div>
+    </div>
+    <p className="bal-verdict"><b>${t(win ? 'balWinTitle' : 'balReviewTitle')}</b>${t(win ? 'balWinText' : 'balReviewText')}</p>
+  </div>`;
+}
+
+function BalanceCard({ lid, stage }) {
+  const [, force] = useState(0);
+  useEffect(() => notes.subscribe(() => force(x => x + 1)), []);
+  const [openSec, setOpenSec] = useState(null);
+  const [revealed, setRevealed] = useState(() => !!(storage.getJSON(BAL_SEEN_KEY) || {})[lid]);
+  const reveal = () => {
+    const m = storage.getJSON(BAL_SEEN_KEY) || {};
+    m[lid] = 1; storage.setJSON(BAL_SEEN_KEY, m);
+    setRevealed(true);
+  };
+  // عند وصول الكوتش إلى قسم: يُفتح وحده، وعند المقارنة: يظهر الميزان
+  useEffect(() => {
+    if (stage >= 0 && stage <= 3) setOpenSec(stage);
+    if (stage === 4) { setOpenSec(null); reveal(); }
+  }, [stage]);
+  const side = (k) => {
+    const secs = k ? [2, 3] : [0, 1];
+    const sum = secs.reduce((a, s) => a + balSum(lid, s), 0);
+    return html`<div className=${'bal-side ' + (k ? 'side-l' : 'side-r')}>
+      <div className="bal-side-head"><span>${t(k ? 'balLeft' : 'balRight')}</span><b>${sum}</b></div>
+      ${secs.map(s => html`<${BalSection} key=${s} lid=${lid} sec=${s} open=${openSec === s}
+        onToggle=${() => setOpenSec(o => (o === s ? null : s))} />`)}
+    </div>`;
+  };
+  return html`<section className="bal" id="bal">
+    <div className="bal-head">
+      <span className="bal-head-ico"><${Icon} name="scale" size=${18} /></span>
+      <div><b>${t('balTitle')}</b><small>${t('balHint')}</small></div>
+    </div>
+    ${side(0)}
+    ${side(1)}
+    <${BalResult} lid=${lid} revealed=${revealed} onReveal=${reveal} />
+    <p className="bal-private"><${Icon} name="lock" size=${12} />${t('balPrivate')}</p>
+  </section>`;
+}
+
+// شرح اللقاء تحت المشغّل: سطران ثم «عرض المزيد»، ولا يأخذ مكانًا إذا لم يُكتب. المالك يكتبه ويعدّله هنا
+function LectureInfoBox({ lid, maxSec, onTime }) {
+  const [, force] = useState(0);
+  useEffect(() => lectureInfo.subscribe(() => force(x => x + 1)), []);
+  useStaffVersion();
+  const text = lectureInfo.get(lid);
+  const owner = !!staff.isOwner;
+  const [edit, setEdit] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(false);
+  if (!text && !owner) return null;
+  const save = async () => {
+    setBusy(true); setErr(false);
+    try { await lectureInfo.save(lid, edit); setEdit(null); } catch (e) { setErr(true); }
+    setBusy(false);
+  };
+  if (edit != null) {
+    return html`<div className="lec-info editing">
+      <textarea value=${edit} maxLength=${INFO_MAX} rows="5" placeholder=${t('infoPh')} onInput=${e => setEdit(e.target.value)}></textarea>
+      <div className="lec-info-actions">
+        <span className="hint">${edit.length}/${INFO_MAX}</span>
+        ${err && html`<span className="err-text">${t('infoErr')}</span>`}
+        <button className="link-btn muted" onClick=${() => setEdit(null)}>${t('cancel')}</button>
+        <button className="cta small" disabled=${busy} onClick=${save}>${t('save')}</button>
+      </div>
+    </div>`;
+  }
+  if (!text) return html`<button className="link-btn muted lec-info-add" onClick=${() => setEdit('')}><${Icon} name="plus" size=${13} />${t('infoAdd')}</button>`;
+  return html`<div className="lec-info">
+    <${CommentText} text=${text} maxSec=${maxSec} onTime=${onTime} />
+    ${owner && html`<button className="link-btn muted lec-info-edit" onClick=${() => setEdit(text)}>${t('infoEdit')}</button>`}
+  </div>`;
+}
+
 function LecturePage({ id, variant, player }) {
   useProgressVersion();
   const online = useOnline();
@@ -2868,6 +3058,12 @@ function LecturePage({ id, variant, player }) {
   const k = progress.rounds(id);
   const rp = progress.roundPct(id);
   const prev = lecturePrev(id, variant), next = lectureNext(id, variant);
+  const balCfg = !fast && BALANCE[id];
+  const balAt = balCfg && current ? balStage(balCfg, time) : -1;
+  const goBal = () => {
+    const el = document.getElementById(balAt === 4 ? 'bal-result' : 'bal-sec-' + balAt);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
   const comments = useComments(fast ? null : id);
   const marks = useMemo(() => comments.filter(c => typeof c.s === 'number').map(c => c.s), [comments]);
   const [, bump] = useState(0);
@@ -2991,8 +3187,11 @@ function LecturePage({ id, variant, player }) {
 
         <${StatusLine} active=${active} status=${status} onRetry=${player.retry} />
         ${current && player.slowNet === id && html`<${SlowNetHint} id=${id} onClose=${player.hideSlowNet} />`}
+        ${balAt >= 0 && html`<${BalancePrompt} stage=${balAt} playing=${active} onPause=${() => player.toggleLecture(id, variant)} onGo=${goBal} />`}
+        ${!fast && html`<${LectureInfoBox} lid=${id} maxSec=${lec.normal} onTime=${jumpTo} />`}
       </div>
     </div>
+    ${balCfg && html`<${BalanceCard} lid=${id} stage=${balAt} />`}
     <${NotesBox} id=${id} getTime=${getTime} onTime=${jumpTo} readOnly=${fast} />
     ${!fast && (online
       ? html`<${CommentsBox} lid=${id} list=${comments} getTime=${getTime} onTime=${jumpTo} />`

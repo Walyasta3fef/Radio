@@ -258,6 +258,40 @@ const published = (() => {
   };
 })();
 
+// شرح اللقاء: نص يكتبه المالك تحت مشغّل اللقاء، ولا يظهر شيء إذا لم يُكتب
+// info/{lid} = النص. يُقرأ عند فتح اللقاء ويُحفظ على الجهاز ليظهر دون اتصال
+const INFO_KEY = 'afaf_info_v1';
+const INFO_MAX = 2000;
+const lectureInfo = (() => {
+  let map = storage.getJSON(INFO_KEY);
+  if (!map || typeof map !== 'object') map = {};
+  const listeners = new Set();
+  const watching = {};
+  const notify = () => listeners.forEach(fn => fn());
+  function watch(lid) {
+    if (watching[lid]) return;
+    watching[lid] = true;
+    try {
+      database.ref('/info/' + lid).on('value', snap => {
+        const v = snap.val();
+        if (typeof v === 'string' && v.trim()) map[lid] = v.slice(0, INFO_MAX); else delete map[lid];
+        storage.setJSON(INFO_KEY, map);
+        notify();
+      }, () => {});
+    } catch (e) {}
+  }
+  // للمالك: حفظ النص أو حذفه إذا كان فارغًا
+  async function save(lid, text) {
+    const x = String(text || '').trim().slice(0, INFO_MAX);
+    await database.ref('/info/' + lid).set(x || null);
+  }
+  return {
+    get: (lid) => { watch(lid); return map[lid] || ''; },
+    save,
+    subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+  };
+})();
+
 const COURSE_HEAD = ['c01', 'c02', 'c03', 'c04', 'L01', 'L02', 'L08'];
 // لقاءات أساسية لا يُتاح فيها «حذف السكتات» إلا بعد إكمالها بالسرعة العادية، وهو متاح في غيرها من البداية
 const SILENCE_AFTER_DONE = ['c01', 'c02', 'c03', 'c04', 'L01', 'L02', 'L08'];
