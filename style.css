@@ -1427,8 +1427,8 @@ button:active:not(:disabled) { scale: var(--press, .95); }
 .rr-head b { color: var(--radio); }
 .rr-head .live { font-size: 11.5px; }
 .rr-title { display: block; width: 100%; text-align: start; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rr-seg { flex-shrink: 0; margin: 0; width: auto; }
-.rr-seg button { padding: 6px 10px; font-size: 12.5px; min-width: 0; }
+.rr-seg { flex-shrink: 0; margin: 0; margin-inline-start: auto; width: auto; padding: 2px; border-radius: 10px; }
+.rr-seg button { padding: 3px 9px; font-size: 11.5px; min-width: 0; border-radius: 8px; }
 /* شريط تزكية: سطر صغير بالاسم والإغلاق فوق شريط ساوند كلاود */
 .tz-dock-row { display: flex; align-items: center; gap: 4px; padding: 0 4px; }
 .tz-dock-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text); text-align: start; padding: 2px 0; }
@@ -1436,3 +1436,7 @@ button:active:not(:disabled) { scale: var(--press, .95); }
 .tz-dock-title span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tz-dock-x { flex-shrink: 0; width: 28px; height: 24px; color: var(--muted); font-size: 18px; line-height: 1; }
 .app:has(.tz-dock.show) .page { padding-bottom: calc(var(--nav-h) + 96px); }
+/* أزرار الرجوع والتقديم في كارت ساوند كلاود */
+.tz-skip { width: 36px; height: 36px; font-size: 12px; flex-shrink: 0; }
+.tz-ctl { gap: 8px; }
+.tz-btns { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }

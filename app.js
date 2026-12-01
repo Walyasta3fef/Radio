@@ -2079,14 +2079,14 @@ function PlayButton({ active, status, onClick, size = 72 }) {
 }
 
 // شارة "بث مباشر" أو "متأخر عن البث" مع زر العودة
-function LiveBadge({ behind, onGoLive }) {
+function LiveBadge({ behind, onGoLive, short }) {
   if (behind) {
     return html`<div className="live behind">
       <span>${t('behindLive')}</span>
       <button className="go-live" onClick=${onGoLive}><${LiveDot} />${t('goLive')}</button>
     </div>`;
   }
-  return html`<div className="live"><${LiveDot} />${t('live')}</div>`;
+  return html`<div className="live"><${LiveDot} />${t(short ? 'liveShort' : 'live')}</div>`;
 }
 
 // =====================
@@ -2303,12 +2303,14 @@ function HomePage({ player, users }) {
         <div className="rr-main">
           <${PlayButton} size=${46} active=${rv.active} status=${rv.status} onClick=${() => player.toggleRadio(mode)} />
           <div className="rr-mid">
-            <div className="rr-head"><b>${t('radioSection')}</b><${LiveBadge} behind=${rv.behind} onGoLive=${player.goLive} /></div>
+            <div className="rr-head">
+              <b>${t('radioSection')}</b><${LiveBadge} behind=${rv.behind} onGoLive=${player.goLive} short=${true} />
+              <div className="seg rr-seg" role="tablist" aria-label=${t('radioSpeed')}>
+                ${MODES.map(m => html`<button key=${m} role="tab" aria-selected=${mode === m}
+                    className=${mode === m ? 'on' : ''} onClick=${() => pickMode(m)}>${t(MODE_SHORT[m])}</button>`)}
+              </div>
+            </div>
             <button className="rr-title" onClick=${() => go('#/radio/' + mode)} aria-label=${t('radioDetails')}>${rv.s.track.title}</button>
-          </div>
-          <div className="seg rr-seg" role="tablist" aria-label=${t('radioSpeed')}>
-            ${MODES.map(m => html`<button key=${m} role="tab" aria-selected=${mode === m}
-                className=${mode === m ? 'on' : ''} onClick=${() => pickMode(m)}>${t(MODE_SHORT[m])}</button>`)}
           </div>
         </div>
         ${otherPlaying && html`<small className="seg-hint seg-hint-playing">${t('otherModePlaying', { name: t(radioPlaying === 'fast' ? 'fastRadio' : 'normalRadio') })}</small>`}
@@ -4685,11 +4687,15 @@ function TzSCControls({ it, onEnded }) {
   const pct = sc.dur ? Math.min(100, pos / sc.dur * 100) : 0;
   return html`<div className="tz-audio" onClick=${e => e.stopPropagation()}>
     <div className="tz-ctl">
+      <div className="tz-btns" dir="ltr">
+      ${sc.ready && html`<button className="skip tz-skip" onClick=${() => tzSC.skip(-SKIP_SECONDS)} aria-label=${t('back15')}>−15</button>`}
       <button className="tz-pbtn" disabled=${!sc.ready} onClick=${() => { haptic(); tzSC.toggle(); }}
           aria-label=${t(sc.playing ? 'pause' : 'play')}>
         ${!sc.ready ? html`<span className="spinner small"></span>`
           : html`<span key=${sc.playing ? 'pa' : 'pl'} className="ico-swap"><${Icon} name=${sc.playing ? 'pause' : 'play'} size=${18} /></span>`}
       </button>
+      ${sc.ready && html`<button className="skip tz-skip" onClick=${() => tzSC.skip(SKIP_SECONDS)} aria-label=${t('forward15')}>+15</button>`}
+      </div>
       <div className="tz-bar" dir="ltr">
         <div className="tz-bar-track"><span style=${{ width: pct + '%' }}></span></div>
         <span className="tz-bar-thumb" style=${{ left: pct + '%' }}></span>
@@ -4794,6 +4800,17 @@ const tzSC = (() => {
     get state() { return st; },
     play, close,
     toggle() { try { if (w) w.toggle(); } catch (e) {} },
+    // رجوع أو تقديم ثوانٍ من الموضع الحالي
+    skip(sec) {
+      try {
+        if (!w) return;
+        w.getPosition(ms => {
+          const to = Math.max(0, Math.min((st.dur || Infinity) - 1, ms / 1000 + sec));
+          w.seekTo(to * 1000);
+          set({ pos: to });
+        });
+      } catch (e) {}
+    },
     seek(sec) { try { if (w) { w.seekTo(sec * 1000); set({ pos: sec }); } } catch (e) {} },
     // الكارت المفتوح لمادة ساوند كلاود: يُخفي صف الأزرار في الشريط السفلي، ويستقبل نهاية المادة
     setCard(id, ended) { onEnded = id ? ended : null; if (st.card !== id) set({ card: id }); },
@@ -4857,7 +4874,6 @@ function TzCard({ it, open, onToggle, player, onEnded, flash, nextIn, onCancelNe
         <${TzSrc} s=${it.s} />
         ${info && info.d ? html`<bdi dir="ltr" className="tz-dur">${fmtDur(info.d)}</bdi>` : null}
         ${watched && html`<span className="tz-watched"><${Icon} name="check" size=${12} />${t('tzWatched')}</span>`}
-        ${open && html`<a className="tz-ext" href=${it.u} target="_blank" rel="noopener noreferrer" aria-label=${t(it.s === 'yt' ? 'tzOpenYoutube' : 'tzOpenSoundcloud')}><${Icon} name="external" size=${14} /></a>`}
       </span>
       <${HeartButton} small count=${tazkiya.heartCount(it.id)} mine=${tazkiya.myHeart(it.id)} onToggle=${() => tzToggleHeart(it.id, flash)} />
     </div>
