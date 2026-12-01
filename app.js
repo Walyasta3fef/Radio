@@ -4593,18 +4593,17 @@ function loadYT() {
 }
 const loadSC = () => (window.SC && window.SC.Widget ? Promise.resolve(true) : loadScriptOnce('https://w.soundcloud.com/player/api.js'));
 
-// المشغّل داخل الكارت المفتوح: يحفظ الموضع، ويوقف صوت الموقع إذا بدأ، ويتوقف إذا بدأ صوت الموقع.
-// يوتيوب: الفيديو نفسه ظاهر (شرط يوتيوب). ساوند كلاود: أزرار الموقع، وتحتها شريط ساوند كلاود الرسمي الرفيع
+// فيديو يوتيوب داخل الكارت المفتوح (ظاهرًا كما تشترط يوتيوب): يحفظ الموضع، ويوقف صوت الموقع وساوند كلاود إذا بدأ،
+// ويتوقف إذا بدأ صوت الموقع. ويتوقف عند إغلاق الكارت أو مغادرة الصفحة
 function TzEmbed({ it, player, onEnded }) {
   const boxRef = useRef(null);
   const live = useRef({ player, onEnded });
   live.current = { player, onEnded };
-  const ctl = useRef(null);
   const [failed, setFailed] = useState(null);   // null | 'load' | 'blocked'
-  const [sc, setSc] = useState({ playing: false, pos: 0, dur: 0, ready: false, tap: false });
-  const [drag, setDrag] = useState(null);
   useEffect(() => {
-    let alive = true, yt = null, w = null, poll = null, lastSave = 0, tapTimer = null;
+    let alive = true, yt = null, poll = null, lastSave = 0;
+    // إن بدأ صوت ساوند كلاود (من الشريط السفلي) يتوقف الفيديو
+    const unsubSC = tzSC.subscribe(() => { if (tzSC.state.playing) try { if (yt && yt.pauseVideo) yt.pauseVideo(); } catch (err) {} });
     const info = progress.tzInfo(it.id);
     const resume = info && !info.w && info.p > 10 && (!info.d || info.p < info.d - 15) ? info.p - 3 : 0;
     const save = (pos, dur, force) => {
@@ -4616,7 +4615,7 @@ function TzEmbed({ it, player, onEnded }) {
     const stopSite = () => { const pl = live.current.player; if (pl.isPlaying) pl.stop(); };
     const onSiteAudio = (e) => {
       if (!(e.target instanceof HTMLMediaElement)) return;
-      try { if (yt && yt.pauseVideo) yt.pauseVideo(); if (w) w.pause(); } catch (err) {}
+      try { if (yt && yt.pauseVideo) yt.pauseVideo(); } catch (err) {}
     };
     document.addEventListener('play', onSiteAudio, true);
 
@@ -4635,6 +4634,7 @@ function TzEmbed({ it, player, onEnded }) {
               const S = window.YT.PlayerState;
               if (e.data === S.PLAYING) {
                 stopSite();
+                if (tzSC.state.it) tzSC.close();
                 clearInterval(poll);
                 poll = setInterval(() => { try { save(yt.getCurrentTime(), yt.getDuration()); } catch (err) {} }, 1000);
               } else {
@@ -4648,51 +4648,13 @@ function TzEmbed({ it, player, onEnded }) {
           },
         });
       });
-    } else {
-      loadSC().then(ok => {
-        if (!alive) return;
-        if (!ok || !window.SC || !window.SC.Widget) return setFailed('load');
-        const f = document.createElement('iframe');
-        f.allow = 'autoplay';
-        f.title = it.t;
-        f.scrolling = 'no';
-        f.src = 'https://w.soundcloud.com/player/?url=' + encodeURIComponent(it.u)
-          + '&auto_play=true&visual=false&show_artwork=false&hide_related=true&show_comments=false&show_reposts=false&show_teaser=false&show_user=false&download=false&sharing=false&buying=false&color=%239cd3c4';
-        boxRef.current.appendChild(f);
-        w = window.SC.Widget(f);
-        const E = window.SC.Widget.Events;
-        let dur = 0;
-        ctl.current = {
-          toggle: () => w.toggle(),
-          seek: (sec) => { w.seekTo(sec * 1000); setSc(s => Object.assign({}, s, { pos: sec })); },
-        };
-        w.bind(E.READY, () => {
-          w.getDuration(d => { dur = d / 1000; setSc(s => Object.assign({}, s, { dur, ready: true })); });
-          if (resume > 0) w.seekTo(resume * 1000);
-          w.play();
-          // بعض المتصفحات (iPhone) لا تسمح بالتشغيل من أزرارنا قبل أول لمسة داخل شريط ساوند كلاود
-          tapTimer = setTimeout(() => w.isPaused(p => { if (alive && p) setSc(s => Object.assign({}, s, { tap: true })); }), 2500);
-        });
-        w.bind(E.PLAY, () => { stopSite(); setSc(s => Object.assign({}, s, { playing: true, tap: false })); });
-        w.bind(E.PAUSE, (e) => { setSc(s => Object.assign({}, s, { playing: false })); save(e.currentPosition / 1000, dur, true); });
-        w.bind(E.PLAY_PROGRESS, (e) => {
-          const pos = e.currentPosition / 1000;
-          const d = dur || (e.relativePosition > 0 ? pos / e.relativePosition : 0);
-          setSc(s => Object.assign({}, s, { pos, dur: s.dur || d }));
-          save(pos, d);
-        });
-        w.bind(E.FINISH, () => { setSc(s => Object.assign({}, s, { playing: false })); save(dur, dur, true); live.current.onEnded(); });
-        w.bind(E.ERROR, () => alive && setFailed('load'));
-      });
     }
     return () => {
       alive = false;
       clearInterval(poll);
-      clearTimeout(tapTimer);
-      ctl.current = null;
       document.removeEventListener('play', onSiteAudio, true);
       try { if (yt) { save(yt.getCurrentTime(), yt.getDuration(), true); yt.destroy(); } } catch (err) {}
-      try { if (w) { w.pause(); ['ready', 'play', 'playProgress', 'pause', 'finish', 'error'].forEach(ev => w.unbind(ev)); } } catch (err) {}
+      unsubSC();
       if (boxRef.current) boxRef.current.innerHTML = '';
     };
   }, [it.id]);
@@ -4701,30 +4663,176 @@ function TzEmbed({ it, player, onEnded }) {
     <p>${t(failed === 'blocked' ? 'tzBlocked' : 'tzLoadFail')}</p>
     <a className="small-btn" href=${it.u} target="_blank" rel="noopener noreferrer">${t(it.s === 'yt' ? 'tzOpenYoutube' : 'tzOpenSoundcloud')}</a>
   </div>`;
-  if (it.s === 'yt') {
-    return html`<div className="tz-video" onClick=${e => e.stopPropagation()}><div ref=${boxRef} className="tz-embed-box"></div>${fail}</div>`;
+  return html`<div className="tz-video" onClick=${e => e.stopPropagation()}><div ref=${boxRef} className="tz-embed-box"></div>${fail}</div>`;
+}
+
+// أزرار ساوند كلاود داخل الكارت المفتوح: تتحكم في المشغّل العام نفسه، فيبقى الصوت إذا أُغلق الكارت أو تُركت الصفحة
+function TzSCControls({ it, onEnded }) {
+  const st = useTzSC();
+  const [drag, setDrag] = useState(null);
+  const ended = useRef(onEnded);
+  ended.current = onEnded;
+  useEffect(() => {
+    tzSC.play(it);
+    tzSC.setCard(it.id, () => ended.current && ended.current());
+    return () => tzSC.setCard(null);
+  }, [it.id]);
+  const mine = st.it && st.it.id === it.id;
+  const sc = mine ? st : { playing: false, pos: 0, dur: 0, ready: false, tap: false, failed: null };
+  if (sc.failed) {
+    return html`<div className="tz-audio" onClick=${e => e.stopPropagation()}><div className="tz-embed-fail">
+      <p>${t('tzLoadFail')}</p>
+      <a className="small-btn" href=${it.u} target="_blank" rel="noopener noreferrer">${t('tzOpenSoundcloud')}</a>
+    </div></div>`;
   }
   const pos = drag != null ? drag : sc.pos;
   const pct = sc.dur ? Math.min(100, pos / sc.dur * 100) : 0;
   return html`<div className="tz-audio" onClick=${e => e.stopPropagation()}>
-    ${fail || html`<div className="tz-ctl">
-      <button className="tz-pbtn" disabled=${!sc.ready} onClick=${() => { haptic(); ctl.current && ctl.current.toggle(); }}
+    <div className="tz-ctl">
+      <button className="tz-pbtn" disabled=${!sc.ready} onClick=${() => { haptic(); tzSC.toggle(); }}
           aria-label=${t(sc.playing ? 'pause' : 'play')}>
         ${!sc.ready ? html`<span className="spinner small"></span>`
           : html`<span key=${sc.playing ? 'pa' : 'pl'} className="ico-swap"><${Icon} name=${sc.playing ? 'pause' : 'play'} size=${18} /></span>`}
       </button>
-      <div className="tz-bar">
+      <div className="tz-bar" dir="ltr">
         <div className="tz-bar-track"><span style=${{ width: pct + '%' }}></span></div>
-        <span className="tz-bar-thumb" style=${{ insetInlineStart: pct + '%' }}></span>
+        <span className="tz-bar-thumb" style=${{ left: pct + '%' }}></span>
         <input type="range" min="0" max=${Math.max(1, Math.floor(sc.dur))} step="1" value=${Math.floor(pos)} disabled=${!sc.ready}
           aria-label=${t('seek')}
           onInput=${e => setDrag(parseFloat(e.target.value))}
-          onChange=${e => { const v = parseFloat(e.target.value); setDrag(null); ctl.current && ctl.current.seek(v); }} />
+          onChange=${e => { const v = parseFloat(e.target.value); setDrag(null); tzSC.seek(v); }} />
       </div>
       <span className="tz-time"><bdi dir="ltr">${fmtDur(pos)} / ${sc.dur ? fmtDur(sc.dur) : '--:--'}</bdi></span>
+    </div>
+    ${sc.tap && html`<p className="tz-tap">${t('tzTapStrip')}</p>`}
+  </div>`;
+}
+
+// =====================
+// مشغّل ساوند كلاود العام لتزكية: يبقى يعمل أثناء التنقل في الموقع.
+// إطاره يعيش في شريط ثابت أسفل الشاشة لا يُزال أبدًا (نقل الإطار يعيد تحميله)،
+// ويُغلق إذا بدأ صوت الموقع (لقاء أو راديو) أو فيديو يوتيوب
+// =====================
+const tzSC = (() => {
+  const listeners = new Set();
+  const EMPTY = { it: null, playing: false, pos: 0, dur: 0, ready: false, tap: false, failed: null, card: null };
+  let st = EMPTY;
+  let host = null, getPlayer = null, w = null, lastSave = 0, tapTimer = null, onEnded = null;
+  const set = (patch) => { st = Object.assign({}, st, patch); listeners.forEach(fn => fn()); };
+  const save = (pos, dur, force) => {
+    if (!st.it) return;
+    const now = Date.now();
+    if (!force && now - lastSave < 5000) return;
+    lastSave = now;
+    progress.tzSave(st.it.id, pos, dur);
+  };
+  function unload() {
+    clearTimeout(tapTimer);
+    if (w) {
+      try { w.pause(); ['ready', 'play', 'playProgress', 'pause', 'finish', 'error'].forEach(ev => w.unbind(ev)); } catch (e) {}
+      if (st.ready) save(st.pos, st.dur, true);
+    }
+    w = null;
+    if (host) host.innerHTML = '';
+  }
+  function load(it) {
+    loadSC().then(ok => {
+      if (!st.it || st.it.id !== it.id || !host) return;
+      if (!ok || !window.SC || !window.SC.Widget) return set({ failed: 'load' });
+      const info = progress.tzInfo(it.id);
+      const resume = info && !info.w && info.p > 10 && (!info.d || info.p < info.d - 15) ? info.p - 3 : 0;
+      const f = document.createElement('iframe');
+      f.allow = 'autoplay';
+      f.title = it.t;
+      f.scrolling = 'no';
+      f.src = 'https://w.soundcloud.com/player/?url=' + encodeURIComponent(it.u)
+        + '&auto_play=true&visual=false&show_artwork=false&hide_related=true&show_comments=false&show_reposts=false&show_teaser=false&show_user=false&download=false&sharing=false&buying=false&color=%239cd3c4';
+      host.appendChild(f);
+      const widget = window.SC.Widget(f);
+      w = widget;
+      const E = window.SC.Widget.Events;
+      const mine = () => w === widget;
+      widget.bind(E.READY, () => {
+        if (!mine()) return;
+        widget.getDuration(d => mine() && set({ dur: d / 1000, ready: true }));
+        if (resume > 0) widget.seekTo(resume * 1000);
+        widget.play();
+        // بعض المتصفحات (iPhone) لا تسمح بالتشغيل من أزرارنا قبل أول لمسة داخل شريط ساوند كلاود
+        tapTimer = setTimeout(() => widget.isPaused(p => { if (mine() && p) set({ tap: true }); }), 2500);
+      });
+      widget.bind(E.PLAY, () => {
+        if (!mine()) return;
+        const pl = getPlayer && getPlayer();
+        if (pl && pl.isPlaying) pl.stop();
+        set({ playing: true, tap: false });
+      });
+      widget.bind(E.PAUSE, (e) => { if (!mine()) return; set({ playing: false }); save(e.currentPosition / 1000, st.dur, true); });
+      widget.bind(E.PLAY_PROGRESS, (e) => {
+        if (!mine()) return;
+        const pos = e.currentPosition / 1000;
+        const d = st.dur || (e.relativePosition > 0 ? pos / e.relativePosition : 0);
+        set({ pos, dur: st.dur || d });
+        save(pos, d);
+      });
+      widget.bind(E.FINISH, () => {
+        if (!mine()) return;
+        save(st.dur, st.dur, true);
+        const next = onEnded;
+        // بعد الانتهاء: إن كان الكارت مفتوحًا تبدأ القائمة العدّ للمادة التالية، وإلا يُغلق الشريط
+        if (next) { set({ playing: false }); next(); } else close();
+      });
+      widget.bind(E.ERROR, () => mine() && set({ failed: 'load' }));
+    });
+  }
+  function play(it) {
+    // المادة نفسها تعمل أصلًا (أو موقوفة بيد المستخدم): لا يُعاد تحميلها ولا تشغيلها
+    if (st.it && st.it.id === it.id) return;
+    unload();
+    set(Object.assign({}, EMPTY, { it, card: st.card }));
+    if (host) load(it);
+  }
+  function close() { unload(); onEnded = null; set(Object.assign({}, EMPTY, { card: st.card })); }
+  // صوت الموقع (لقاء أو راديو) يوقف ساوند كلاود ويغلق شريطه
+  document.addEventListener('play', (e) => { if (e.target instanceof HTMLMediaElement && st.it) close(); }, true);
+  return {
+    get state() { return st; },
+    play, close,
+    toggle() { try { if (w) w.toggle(); } catch (e) {} },
+    seek(sec) { try { if (w) { w.seekTo(sec * 1000); set({ pos: sec }); } } catch (e) {} },
+    // الكارت المفتوح لمادة ساوند كلاود: يُخفي صف الأزرار في الشريط السفلي، ويستقبل نهاية المادة
+    setCard(id, ended) { onEnded = id ? ended : null; if (st.card !== id) set({ card: id }); },
+    attach(el, playerGetter) { host = el; getPlayer = playerGetter; if (st.it && !w) load(st.it); },
+    subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+  };
+})();
+function useTzSC() {
+  const [, force] = useState(0);
+  useEffect(() => tzSC.subscribe(() => force(x => x + 1)), []);
+  return tzSC.state;
+}
+
+// الشريط السفلي لساوند كلاود: أزرار مختصرة فوق شريط ساوند كلاود الرسمي (يبقى ظاهرًا كما تشترط شروطهم).
+// وعند فتح كارت المادة نفسها في «تزكية» يبقى شريطهم وحده، لأن الأزرار في الكارت
+function TzDock({ player }) {
+  const st = useTzSC();
+  const box = useRef(null);
+  const pl = useRef(player);
+  pl.current = player;
+  useEffect(() => { tzSC.attach(box.current, () => pl.current); }, []);
+  const on = !!st.it;
+  const slim = on && st.card === st.it.id;
+  return html`<div className=${'tz-dock' + (on ? ' show' : '') + (slim ? ' slim' : '')}>
+    ${on && !slim && html`<div className="tz-dock-row">
+      <button className="mini-x" onClick=${() => tzSC.close()} aria-label=${t('miniClose')}>×</button>
+      <button className="mini-info" onClick=${() => go('#/tz/v/' + st.it.id)}>
+        <b>${t('navTz')}</b><span>${st.it.t}</span>
+      </button>
+      <button className="mini-btn tz-dock-btn" disabled=${!st.ready} onClick=${() => { haptic(); tzSC.toggle(); }} aria-label=${t(st.playing ? 'pause' : 'play')}>
+        ${!st.ready ? html`<span className="spinner small"></span>`
+          : html`<span key=${st.playing ? 'pa' : 'pl'} className="ico-swap"><${Icon} name=${st.playing ? 'pause' : 'play'} size=${18} /></span>`}
+      </button>
     </div>`}
-    ${sc.tap && !failed && html`<p className="tz-tap">${t('tzTapStrip')}</p>`}
-    <div ref=${boxRef} className="tz-strip"></div>
+    <div ref=${box} className="tz-strip"></div>
   </div>`;
 }
 
@@ -4745,7 +4853,9 @@ function TzCard({ it, open, onToggle, player, onEnded, flash, nextIn, onCancelNe
         : html`<span key="p" className="ico-swap"><${Icon} name="play" size=${14} /></span>`}</span>
       <span className="tz-title">${it.t}</span>
     </button>
-    ${open && html`<div className="tz-body"><${TzEmbed} it=${it} player=${player} onEnded=${onEnded} /></div>`}
+    ${open && html`<div className="tz-body">${it.s === 'yt'
+      ? html`<${TzEmbed} it=${it} player=${player} onEnded=${onEnded} />`
+      : html`<${TzSCControls} it=${it} onEnded=${onEnded} />`}</div>`}
     ${nextIn != null && html`<div className="tz-next">
       <span>${t('tzNextIn', { n: nextIn })}</span><b>${nextTitle}</b>
       <button className="link-btn muted" onClick=${onCancelNext}>${t('cancel')}</button>
@@ -5080,7 +5190,9 @@ function BottomNav({ route }) {
 function MiniPlayer({ player, route }) {
   const [closed, setClosed] = useState(false);
   useEffect(() => { if (player.isPlaying) setClosed(false); }, [player.isPlaying]);
-  if (closed || !player.mode) return null;
+  const tz = useTzSC();
+  // لا يظهر شريطان معًا: إن كان صوت تزكية مفتوحًا يبقى شريطه وحده
+  if (closed || !player.mode || tz.it) return null;
   const isLecture = player.mode === 'lecture';
   const fastCourse = isLecture && player.variant === 'fast';
   if (isLecture && route.page === 'lecture' && route.id === player.lectureId && route.variant === player.variant) return null;
@@ -5221,6 +5333,7 @@ function App() {
     <${InAppHint} />
     <${PageBoundary} key=${location.hash}>${page}<//>
     <${MiniPlayer} player=${player} route=${route} />
+    <${TzDock} player=${player} />
     <${BottomNav} route=${route} />
     <${CongratsModal} />
     <${CodeReminder} route=${route} />

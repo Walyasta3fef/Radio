@@ -1169,7 +1169,7 @@ button:active:not(:disabled) { scale: var(--press, .95); }
 /* =====================
    تزكية: كروت نصية بشكل منشورات المجتمع، بلون خاص أخضر مائل للزرقة
    ===================== */
-.tz, .tz-sug { --tz: #9CD3C4; --tz-ink: #12302A; --tz-soft: rgba(156, 211, 196, .14); --tz-line: rgba(156, 211, 196, .32); }
+.tz, .tz-sug, .tz-dock { --tz: #9CD3C4; --tz-ink: #12302A; --tz-soft: rgba(156, 211, 196, .14); --tz-line: rgba(156, 211, 196, .32); }
 .tz-head { margin: 8px 0 14px; }
 .tz-head-row { display: flex; align-items: center; gap: 8px; }
 .tz-h1 { display: inline-flex; align-items: center; gap: 10px; font-size: 24px; font-weight: 800; }
@@ -1394,3 +1394,23 @@ button:active:not(:disabled) { scale: var(--press, .95); }
 .cta.small { width: auto; margin-top: 0; padding: 8px 18px; }
 .err-text { font-size: 12px; color: var(--live); }
 @media (prefers-reduced-motion: reduce) { .bal-beam { transition: none; } .bal-w.unset, .bal-prompt, .bal-sec-body, .bal-pick { animation: none; } }
+
+/* =====================
+   شريط ساوند كلاود العام: يبقى الصوت أثناء التنقل. فوقه أزرار مختصرة، وتحتها شريط ساوند كلاود الرسمي
+   ===================== */
+.tz-dock {
+  position: fixed; z-index: 31; left: 50%; transform: translateX(-50%);
+  bottom: calc(var(--nav-h) + 10px + env(safe-area-inset-bottom));
+  width: min(92%, 420px); padding: 6px; border-radius: 20px;
+  background: rgba(27, 42, 35, .97);
+  box-shadow: 0 14px 34px -8px rgba(0, 0, 0, .85), 0 0 0 1px var(--tz-line);
+  display: none; flex-direction: column; gap: 6px;
+}
+.tz-dock.show { display: flex; animation: mini-in .3s cubic-bezier(.2, .9, .3, 1.15) both; }
+.tz-dock.slim { padding: 4px; border-radius: 10px; }
+.app:not(:has(.bottom-nav)) .tz-dock { bottom: calc(18px + env(safe-area-inset-bottom)); }
+.tz-dock-row { display: flex; align-items: center; gap: 8px; padding-inline-start: 2px; }
+.tz-dock-btn { background: var(--tz); color: var(--tz-ink); }
+.tz-dock .tz-strip { margin-top: 0; }
+.app:has(.tz-dock.show) .page { padding-bottom: calc(var(--nav-h) + 130px); }
+.app:has(.tz-dock.slim) .page { padding-bottom: calc(var(--nav-h) + 70px); }
