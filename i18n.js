@@ -85,6 +85,8 @@ const STRINGS = {
   pathLevelTitle: 'الكورس كاملًا {times}',
   pathGot: 'حصلت عليها',
   pathCoreTitle: 'الأساسيات السبعة',
+  statHoursShort: 'ساعة',
+  statMinutesShort: 'دقيقة',
   balTitle: 'ميزان القرار',
   balTitleWrite: 'اكتب مع الكوتش',
   balHint: 'أعطِ كل سبب وزنًا من 1 إلى 10 (10 الأهم عندك).',

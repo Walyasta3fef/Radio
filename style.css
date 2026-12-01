@@ -94,10 +94,10 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid 
   background: var(--surface); border: 1px solid var(--line); border-radius: 999px;
   padding: 6px 12px; font-size: 12px;
 }
-.chip.stats { border-radius: 12px; text-align: center; }
-.chip.stats div { display: flex; flex-direction: column; line-height: 1.2; }
-.chip.stats b { font-size: 14px; }
-.chip.stats small { color: var(--muted); font-size: 11px; }
+.chip.stats { gap: 6px; white-space: nowrap; }
+.chip.stats b { font-size: 13.5px; }
+.chip.stats small { color: var(--muted); font-size: 12px; }
+.stats-dot { color: var(--faint); }
 .divider { width: 1px; height: 24px; background: var(--line-2); }
 .back {
   display: inline-flex; align-items: center; gap: 4px; min-height: 44px;
@@ -126,8 +126,8 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid 
 /* =====================
    الكروت والأزرار المشتركة
    ===================== */
-.hero { text-align: center; margin: 18px 0 18px; }
-.hero h1 { font-size: 24px; font-weight: 800; line-height: 1.5; }
+.hero { text-align: center; margin: 14px 0 6px; }
+.hero h1 { font-size: 19px; font-weight: 800; line-height: 1.5; }
 .home .section { margin-bottom: 22px; }
 
 .card {
@@ -1414,3 +1414,25 @@ button:active:not(:disabled) { scale: var(--press, .95); }
 .tz-dock .tz-strip { margin-top: 0; }
 .app:has(.tz-dock.show) .page { padding-bottom: calc(var(--nav-h) + 130px); }
 .app:has(.tz-dock.slim) .page { padding-bottom: calc(var(--nav-h) + 70px); }
+
+/* =====================
+   الرئيسية: «تابع» هو البطل، والراديو صف واحد مدمج
+   ===================== */
+.home .continue-card { box-shadow: inset 0 0 0 1px var(--course-line); }
+.radio-row { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.rr-main { display: flex; align-items: center; gap: 12px; }
+.rr-main .play-btn, .rr-main > button:first-child { flex-shrink: 0; }
+.rr-mid { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.rr-head { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.rr-head b { color: var(--radio); }
+.rr-head .live { font-size: 11.5px; }
+.rr-title { display: block; width: 100%; text-align: start; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rr-seg { flex-shrink: 0; margin: 0; width: auto; }
+.rr-seg button { padding: 6px 10px; font-size: 12.5px; min-width: 0; }
+/* شريط تزكية: سطر صغير بالاسم والإغلاق فوق شريط ساوند كلاود */
+.tz-dock-row { display: flex; align-items: center; gap: 4px; padding: 0 4px; }
+.tz-dock-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text); text-align: start; padding: 2px 0; }
+.tz-dock-title svg { color: var(--tz); flex-shrink: 0; }
+.tz-dock-title span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tz-dock-x { flex-shrink: 0; width: 28px; height: 24px; color: var(--muted); font-size: 18px; line-height: 1; }
+.app:has(.tz-dock.show) .page { padding-bottom: calc(var(--nav-h) + 96px); }

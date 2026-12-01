@@ -1284,12 +1284,13 @@ function TotalStats() {
     });
     return () => ref.off('value', l);
   }, []);
+  // كبسولة واحدة صغيرة: «17 مشتركًا · 38 ساعة»
   return html`<div className="chip stats">
-    <div><b>${fmtCount(stats.subscribers)}</b><small>${t('subscribersStat')}</small></div>
-    <span className="divider"></span>
+    <span><b>${fmtCount(stats.subscribers)}</b> <small>${t('subscribersStat')}</small></span>
+    <span className="stats-dot" aria-hidden="true">·</span>
     ${stats.listen_seconds < 3600
-      ? html`<div><b>${fmtCount(stats.listen_seconds / 60)}</b><small>${t('listenMinutesStat')}</small></div>`
-      : html`<div><b>${fmtCount(stats.listen_seconds / 3600)}</b><small>${t('listenHoursStat')}</small></div>`}
+      ? html`<span><b>${fmtCount(stats.listen_seconds / 60)}</b> <small>${t('statMinutesShort')}</small></span>`
+      : html`<span><b>${fmtCount(stats.listen_seconds / 3600)}</b> <small>${t('statHoursShort')}</small></span>`}
   </div>`;
 }
 
@@ -2298,22 +2299,17 @@ function HomePage({ player, users }) {
     <${ContinueCard} player=${player} />
 
     <section className="section">
-      <div className=${'card tint-radio radio-hero' + (mode === 'fast' ? ' mode-fast' : '') + (rv.active ? ' card-active' : '')}>
-        <div className="rh-head">
-          <span className="rh-title"><span className="title-icon"><${Icon} name="radio" size=${18} /></span>${t('radioSection')}</span>
-          <${LiveBadge} behind=${rv.behind} onGoLive=${player.goLive} />
-        </div>
-        <button className="rh-now" onClick=${() => go('#/radio/' + mode)} aria-label=${t('radioDetails')}>
-          <small>${t('nowPlayingLabel')}</small>
-          <span className="now-title">${rv.s.track.title}</span>
-        </button>
-        <div className="rh-controls">
-          <${PlayButton} size=${56} active=${rv.active} status=${rv.status} onClick=${() => player.toggleRadio(mode)} />
-          <div className="seg rh-seg" role="tablist" aria-label=${t('radioSpeed')}>
+      <div className=${'card tint-radio radio-row' + (mode === 'fast' ? ' mode-fast' : '') + (rv.active ? ' card-active' : '')}>
+        <div className="rr-main">
+          <${PlayButton} size=${46} active=${rv.active} status=${rv.status} onClick=${() => player.toggleRadio(mode)} />
+          <div className="rr-mid">
+            <div className="rr-head"><b>${t('radioSection')}</b><${LiveBadge} behind=${rv.behind} onGoLive=${player.goLive} /></div>
+            <button className="rr-title" onClick=${() => go('#/radio/' + mode)} aria-label=${t('radioDetails')}>${rv.s.track.title}</button>
+          </div>
+          <div className="seg rr-seg" role="tablist" aria-label=${t('radioSpeed')}>
             ${MODES.map(m => html`<button key=${m} role="tab" aria-selected=${mode === m}
                 className=${mode === m ? 'on' : ''} onClick=${() => pickMode(m)}>${t(MODE_SHORT[m])}</button>`)}
           </div>
-          <${InfoTip} label=${t('infoLabel')} text=${t(MODE_INFO[mode])} />
         </div>
         ${otherPlaying && html`<small className="seg-hint seg-hint-playing">${t('otherModePlaying', { name: t(radioPlaying === 'fast' ? 'fastRadio' : 'normalRadio') })}</small>`}
         ${rv.active && STATUS_KEY[rv.status] && html`<${StatusLine} active=${rv.active} status=${rv.status} onRetry=${player.retry} />`}
@@ -4811,8 +4807,8 @@ function useTzSC() {
   return tzSC.state;
 }
 
-// الشريط السفلي لساوند كلاود: أزرار مختصرة فوق شريط ساوند كلاود الرسمي (يبقى ظاهرًا كما تشترط شروطهم).
-// وعند فتح كارت المادة نفسها في «تزكية» يبقى شريطهم وحده، لأن الأزرار في الكارت
+// الشريط السفلي لساوند كلاود: سطر صغير فيه اسم المادة (يفتح كارتها) وزر الإغلاق، وتحته شريط ساوند كلاود الرسمي
+// وهو المشغّل نفسه (تشغيل وتقدّم ووقت)، فلا يتكرر زر التشغيل. وعند فتح كارت المادة في «تزكية» يبقى شريطهم وحده
 function TzDock({ player }) {
   const st = useTzSC();
   const box = useRef(null);
@@ -4823,14 +4819,10 @@ function TzDock({ player }) {
   const slim = on && st.card === st.it.id;
   return html`<div className=${'tz-dock' + (on ? ' show' : '') + (slim ? ' slim' : '')}>
     ${on && !slim && html`<div className="tz-dock-row">
-      <button className="mini-x" onClick=${() => tzSC.close()} aria-label=${t('miniClose')}>×</button>
-      <button className="mini-info" onClick=${() => go('#/tz/v/' + st.it.id)}>
-        <b>${t('navTz')}</b><span>${st.it.t}</span>
+      <button className="tz-dock-title" onClick=${() => go('#/tz/v/' + st.it.id)}>
+        <${Icon} name="leaf" size=${13} /><span>${st.it.t}</span>
       </button>
-      <button className="mini-btn tz-dock-btn" disabled=${!st.ready} onClick=${() => { haptic(); tzSC.toggle(); }} aria-label=${t(st.playing ? 'pause' : 'play')}>
-        ${!st.ready ? html`<span className="spinner small"></span>`
-          : html`<span key=${st.playing ? 'pa' : 'pl'} className="ico-swap"><${Icon} name=${st.playing ? 'pause' : 'play'} size=${18} /></span>`}
-      </button>
+      <button className="tz-dock-x" onClick=${() => tzSC.close()} aria-label=${t('miniClose')}>×</button>
     </div>`}
     <div ref=${box} className="tz-strip"></div>
   </div>`;
