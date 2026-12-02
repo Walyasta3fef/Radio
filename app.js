@@ -1055,6 +1055,7 @@ const ICON_PATHS = {
   key: html`<g><circle cx="7.5" cy="15.5" r="4.5"></circle><path d="M10.7 12.3L20 3"></path><path d="M16 7l3 3"></path><path d="M14 9l2 2"></path></g>`,
   scale: html`<g><path d="M12 4v16M7 20h10M5 7h14"></path><path d="M5 7l-3 6a3 3 0 0 0 6 0zM19 7l-3 6a3 3 0 0 0 6 0z"></path></g>`,
   x: html`<path d="M6 6l12 12M18 6L6 18"></path>`,
+  cut: html`<g><circle cx="6" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><path d="M20 4L8.12 15.88M14.47 14.48L20 20M8.12 8.12L12 12"></path></g>`,
   crown: html`<path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5z"></path>`,
   leaf: html`<g><path d="M6 18C6 10 11 5.5 19 5c.2 8-4.6 13-12 13z"></path><path d="M6 18c2.6-3.6 5.4-6.2 9-8.4"></path></g>`,
   user: html`<g><circle cx="12" cy="8" r="4"></circle><path d="M4 21c0-4 4-6 8-6s8 2 8 6"></path></g>`,
@@ -2189,6 +2190,32 @@ function PathCard() {
 
 // «تابع من حيث توقفت»: آخر لقاء لم يكتمل، والوقت الباقي منه، وزر يكمل من الثانية نفسها.
 // الضغط على الكارت يفتح صفحة اللقاء، وقبل أي استماع يصير «ابدأ الكورس»
+// نافذة النصيحة قبل تشغيل «حذف السكتات» (واحدة في صفحة اللقاء وكارت «تابع»)
+function SilAskModal({ onStay, onGo }) {
+  return html`<div className="modal-back" onClick=${onStay}>
+    <div className="modal sil-ask" role="dialog" aria-modal="true" onClick=${e => e.stopPropagation()}>
+      <p>${t('skipSilencesAdvice')}</p>
+      <div className="modal-actions">
+        <button className="cta" onClick=${onStay}>${t('skipSilencesStay')}</button>
+        <button className="link-btn muted" onClick=${onGo}>${t('skipSilencesGo')}</button>
+      </div>
+    </div>
+  </div>`;
+}
+// الوقت الباقي من اللقاء بالثواني: إن كان «حذف السكتات» يعمل تُطرح السكتات التي ستُقفز
+const timeLeft = (player, id, pos, dur) => (player.mode === 'lecture' && player.lectureId === id && player.variant === 'normal'
+  && player.skipSil && silences.ready(id) ? silences.speechLeft(id, pos, dur) : Math.max(0, dur - pos));
+// حالة «حذف السكتات» للقاء: متاح (له ملف ولم يُقفل)، وجاهز، ويعمل الآن
+function useSil(player, id) {
+  useSilencesVersion();
+  useEffect(() => { silences.load(id); }, [id]);
+  const has = silences.available(id) && !silenceLocked(id);
+  const ready = has && silences.ready(id);
+  const on = player.mode === 'lecture' && player.lectureId === id && player.variant === 'normal' && player.skipSil;
+  const mins = ready ? Math.round((LECTURE_BY_ID[id].normal - silences.total(id)) / 60) : 0;
+  return { has, ready, on, mins };
+}
+
 function ContinueCard({ player }) {
   useProgressVersion();
   useWeeklyVersion();
@@ -2206,9 +2233,16 @@ function ContinueCard({ player }) {
   const rp = lap ? progress.roundPct(id) : 0;
   const pos = lap ? Math.round(dur * rp / 100) : Math.min(dur, progress.position(id) || 0);
   const pct = lap ? rp : dur ? Math.round(pos / dur * 100) : 0;
-  const left = Math.max(1, Math.round((dur - pos) / 60));
+  const left = Math.max(1, Math.round(timeLeft(player, id, pos, dur) / 60));
   const mine = player.mode === 'lecture' && player.lectureId === id;
   const active = mine && player.isPlaying;
+  const sil = useSil(player, id);
+  const [silAsk, setSilAsk] = useState(false);
+  const silGo = () => {
+    setSilAsk(false);
+    if (!(mine && player.variant === 'normal')) playContinue(player, id);
+    player.setSkipSil(true);
+  };
   return html`<section className="section">
     <div className=${'card tint-course continue-card' + (active ? ' card-active' : '')}>
       <button className="cc-info" onClick=${() => go(lectureHash(id, 'normal'))}>
@@ -2220,9 +2254,16 @@ function ContinueCard({ player }) {
         </span>`}
         ${better != null && html`<span className="cc-better">${t('weekBetter', { p: better })}</span>`}
       </button>
-      <${PlayButton} size=${44} active=${active || (mine && player.status === 'loading')} status=${mine ? player.status : null}
-        onClick=${() => (active ? player.stop() : playContinue(player, id))} />
+      <div className="cc-side">
+        <${PlayButton} size=${44} active=${active || (mine && player.status === 'loading')} status=${mine ? player.status : null}
+          onClick=${() => (active ? player.stop() : playContinue(player, id))} />
+        ${sil.ready && html`<button className=${'sil-mini' + (sil.on ? ' on' : '')} role="switch" aria-checked=${sil.on}
+            aria-label=${t('skipSilences')} onClick=${() => (sil.on ? player.setSkipSil(false) : setSilAsk(true))}>
+          <${Icon} name="cut" size=${14} />
+        </button>`}
+      </div>
     </div>
+    ${silAsk && html`<${SilAskModal} onStay=${() => setSilAsk(false)} onGo=${silGo} />`}
   </section>`;
 }
 
@@ -3161,29 +3202,7 @@ function LecturePage({ id, variant, player }) {
         <p className="lecture-title">${lec.title}</p>
         <${PublishedLine} lid=${id} />
 
-        <div className="speed-row">
-          ${silHas && !silLocked ? (silOpen
-            ? html`<button className=${'sil-toggle' + (silOn ? ' on' : '')} role="switch" aria-checked=${silOn}
-                onClick=${() => { if (silOn) player.setSkipSil(false); else setSilAsk(true); }}>
-                <span className="sil-knob" aria-hidden="true"></span>
-                <span className="sil-label">${t('skipSilences')}</span>
-                <small>${t('skipSilencesSaves', { m: Math.round((lec.normal - silences.total(id)) / 60) })}</small>
-              </button>`
-            : html`<${Popover} label=${t('skipSilences')} wrapClass="seg-pop sil-pop" btnClass="sil-toggle sil-toggle-locked"
-                button=${html`<${React.Fragment}><${Icon} name="lock" size=${13} /><span className="sil-label">${t('skipSilences')}</span><//>`}>${t('pleaseWait')}<//>`)
-          : null}
-          <${OfflineControl} id=${id} variant=${variant} />
-        </div>
-
-        ${silAsk && html`<div className="modal-back" onClick=${() => setSilAsk(false)}>
-          <div className="modal sil-ask" role="dialog" aria-modal="true" onClick=${e => e.stopPropagation()}>
-            <p>${t('skipSilencesAdvice')}</p>
-            <div className="modal-actions">
-              <button className="cta" onClick=${() => setSilAsk(false)}>${t('skipSilencesStay')}</button>
-              <button className="link-btn muted" onClick=${silEnable}>${t('skipSilencesGo')}</button>
-            </div>
-          </div>
-        </div>`}
+        ${silAsk && html`<${SilAskModal} onStay=${() => setSilAsk(false)} onGo=${silEnable} />`}
 
         <${SeekBar} id=${id} value=${shown} duration=${duration} marks=${fast ? [] : marks} noteMarks=${noteMarks} plain=${fast}
           onInput=${setDragging} onCommit=${commit} />
@@ -3196,21 +3215,32 @@ function LecturePage({ id, variant, player }) {
             ? html`<span className="times-heard times-round" style=${{ '--lv': LVL_COLORS[Math.min(5, k + 1)] }}>
                 <${LectureRing} id=${id} size=${20} /> ${lapName(k + 1)} · <${Pct} value=${rp + '%'} />
               </span>`
-            : html`<span className=${'times-heard' + (done ? ' heard-done' : '')}>
-            ${done ? html`<${React.Fragment}><${Icon} name="check" size=${12} /> ${k >= 2 ? t('doneTimesLabel', { times: timesText(k) }) : t('lectureDone')}<//>`
-              : html`<${React.Fragment}>${t('heardLabel')} <${Pct} value=${heard + '%'} /><//>`}
-          </span>`)}
-          <span>${fmtTime(duration)}</span>
+            : done ? html`<span className="times-heard heard-done">
+              <${Icon} name="check" size=${12} /> ${k >= 2 ? t('doneTimesLabel', { times: timesText(k) }) : t('lectureDone')}
+            </span>` : null)}
+          <span className=${'times-left' + (silOn ? ' sil' : '')}>${t('leftShort', { t: fmtTime(fast ? Math.max(0, duration - shown) : timeLeft(player, id, shown, duration)) })}</span>
         </div>
 
         <div className="controls">
-          <button className="skip skip-nav" disabled=${!prev} onClick=${() => prev && go(lectureHash(prev, variant))} aria-label=${t('prevLecture')}>
-            <${Icon} name="toRight" size=${17} />
-          </button>
           <button className="skip" onClick=${() => skipBy(-SKIP_SECONDS)} aria-label=${t('back15')}>−15</button>
           <${PlayButton} active=${active} status=${status} onClick=${() => player.toggleLecture(id, variant)} />
           <button className="skip" onClick=${() => skipBy(SKIP_SECONDS)} aria-label=${t('forward15')}>+15</button>
-          <button className="skip skip-nav" disabled=${!next} onClick=${() => next && go(lectureHash(next, variant))} aria-label=${t('nextLecture')}>
+        </div>
+
+        <div className="tools-row">
+          <button className="tool-btn" disabled=${!prev} onClick=${() => prev && go(lectureHash(prev, variant))} aria-label=${t('prevLecture')}>
+            <${Icon} name="toRight" size=${17} />
+          </button>
+          ${silHas && !silLocked ? (silOpen
+            ? html`<button className=${'tool-btn sil-chip' + (silOn ? ' on' : '')} role="switch" aria-checked=${silOn}
+                aria-label=${t('skipSilences') + ' · ' + t('skipSilencesSaves', { m: Math.round((lec.normal - silences.total(id)) / 60) })}
+                onClick=${() => { if (silOn) player.setSkipSil(false); else setSilAsk(true); }}>
+                <${Icon} name="cut" size=${15} /><span>${t('minShort', { n: Math.round((lec.normal - silences.total(id)) / 60) })}</span>
+              </button>`
+            : html`<span className="tool-btn sil-chip loading" aria-label=${t('pleaseWait')}><${Icon} name="cut" size=${15} /><span className="spinner small"></span></span>`)
+          : null}
+          <${OfflineControl} id=${id} variant=${variant} />
+          <button className="tool-btn" disabled=${!next} onClick=${() => next && go(lectureHash(next, variant))} aria-label=${t('nextLecture')}>
             <${Icon} name="toLeft" size=${17} />
           </button>
         </div>

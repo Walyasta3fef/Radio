@@ -139,6 +139,8 @@ const STRINGS = {
   leftFew: 'بقي {n} لقاءات',
   leftMany: 'بقي {n} لقاءً',
   minutesLeft: 'بقي {n} دقيقة',
+  leftShort: 'بقي {t}',
+  minShort: '{n} د',
   navLabel: 'التنقّل',
   navHome: 'الرئيسية',
   navCourse: 'الكورس',

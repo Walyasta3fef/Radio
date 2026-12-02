@@ -170,11 +170,17 @@ const silences = (() => {
     return Math.max(0, pos - left);
   }
 
+  // الكلام الباقي من الموضع t حتى النهاية بعد طرح السكتات التي ستُقفز
+  function speechLeft(id, t, dur) {
+    let left = Math.max(0, dur - t);
+    get(id).forEach(([a, b]) => { left -= Math.max(0, Math.min(b, dur) - Math.max(a, t)); });
+    return Math.max(0, left);
+  }
   // مجموع ما يُقفز بالثواني
   const total = (id) => get(id).reduce((s, x) => s + (x[1] - x[0]), 0);
   const list = () => Object.keys(at);
   function subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 
   const stamp = (id) => at[id] || null;
-  return { available, ready, load, endAt, shift, total, list, stamp, subscribe };
+  return { available, ready, load, endAt, shift, total, speechLeft, list, stamp, subscribe };
 })();
