@@ -1872,10 +1872,11 @@ function CommentEdit({ lid, c, onDone }) {
 // وقت التعليق، ومعه «معدّل» إن عدّله صاحبه
 const commentWhen = (c) => relTime(c.ts) + (c.ed ? ' · ' + t('edited') : '');
 
-function CommentsBox({ lid, list, getTime, onTime, startOpen, title }) {
+function CommentsBox({ lid, list, getTime, onTime, startOpen, title, embedded }) {
   useAccountVersion();
   const focus = pendingFocus && pendingFocus.lid === lid ? pendingFocus.cid : null;
-  const [open, setOpen] = useState(!!startOpen || !!focus);
+  const [openState, setOpen] = useState(!!startOpen || !!focus);
+  const open = embedded || openState;
   const [sort, setSort] = useState('new');
   const [replyFor, setReplyFor] = useState(null);
   const [expanded, setExpanded] = useState(() => (focus ? { [focus]: true } : {}));
@@ -1971,15 +1972,7 @@ function CommentsBox({ lid, list, getTime, onTime, startOpen, title }) {
     </ul>`}
   </li>`;
 
-  return html`<section className="comments">
-    <button className="c-toggle" onClick=${() => setOpen(o => !o)} aria-expanded=${open}>
-      <span>${title || t('comments')}</span>
-      <span className="c-count">${list.length}</span>
-      ${!open && unread > 0 && html`<span className="c-new">${t('newCount', { n: unread })}</span>`}
-      <span className=${'chev' + (open ? ' chev-open' : '')} aria-hidden="true">⌄</span>
-    </button>
-
-    ${open && html`<div className="c-body">
+  const body = html`<div className="c-body">
       ${notice && html`<p className="toast toast-float" role="status">${notice}</p>`}
       ${!composing
         ? html`<button className="composer-fake" onClick=${() => setComposing(true)}>${t('writeComment')}</button>`
@@ -1998,7 +1991,44 @@ function CommentsBox({ lid, list, getTime, onTime, startOpen, title }) {
 
       ${list === LOADING_LIST ? html`<${Skeleton} />` : list.length === 0 && html`<p className="hint center-text">${t('noComments')}</p>`}
       <ul className="c-list">${tops.map(c => item(c, c, false))}</ul>
-    </div>`}
+    </div>`;
+  if (embedded) return body;
+  return html`<section className="comments">
+    <button className="c-toggle" onClick=${() => setOpen(o => !o)} aria-expanded=${open}>
+      <span>${title || t('comments')}</span>
+      <span className="c-count">${list.length}</span>
+      ${!open && unread > 0 && html`<span className="c-new">${t('newCount', { n: unread })}</span>`}
+      <span className=${'chev' + (open ? ' chev-open' : '')} aria-hidden="true">⌄</span>
+    </button>
+    ${open && body}
+  </section>`;
+}
+
+// «ملاحظاتي | التعليقات» في بطاقة واحدة بتبويبين تحت مشغّل اللقاء.
+// تبدأ مطوية، والضغط على تبويب يفتحه، والضغط على المفتوح يطويه
+function LectureTabs({ id, comments, getTime, onTime, online }) {
+  const [, force] = useState(0);
+  useEffect(() => notes.subscribe(() => force(x => x + 1)), []);
+  const focus = pendingFocus && pendingFocus.lid === id;
+  const [tab, setTab] = useState(focus ? 'comments' : null);
+  const nNotes = notes.list(id).length;
+  const unread = comments.filter(c => isNewComment(c, id)).length;
+  const pick = (k) => setTab(x => (x === k ? null : k));
+  const tabBtn = (k, label, count, extra) => html`<button role="tab" aria-selected=${tab === k}
+      className=${'lt-tab' + (tab === k ? ' on' : '')} onClick=${() => pick(k)}>
+    ${label}${count > 0 && html`<span className="c-count">${count}</span>`}${extra}
+  </button>`;
+  return html`<section className=${'comments lec-tabs' + (tab ? ' open' : '')}>
+    <div className="lt-head" role="tablist">
+      ${tabBtn('notes', html`<${React.Fragment}><${Icon} name="note" size=${15} />${t('myNotes')}<//>`, nNotes)}
+      ${tabBtn('comments', t('comments'), comments === LOADING_LIST ? 0 : comments.length,
+        tab !== 'comments' && unread > 0 && html`<span className="lt-dot" aria-label=${t('newCount', { n: unread })}></span>`)}
+      <span className=${'chev' + (tab ? ' chev-open' : '')} aria-hidden="true">⌄</span>
+    </div>
+    ${tab === 'notes' && html`<${NotesBox} id=${id} getTime=${getTime} onTime=${onTime} embedded />`}
+    ${tab === 'comments' && (online
+      ? html`<${CommentsBox} lid=${id} list=${comments} getTime=${getTime} onTime=${onTime} embedded />`
+      : html`<p className="tab-hint">${t('commentsNeedNet')}</p>`)}
   </section>`;
 }
 
@@ -2661,11 +2691,12 @@ function NoteEditor({ lid, note, sec, maxSec, getTime, onClose, saveRef }) {
 }
 
 // readOnly: في الكورس عالسريع تُعرض الملاحظات للقراءة فقط، لأن أوقاتها على السرعة العادية
-function NotesBox({ id, getTime, onTime, readOnly }) {
+function NotesBox({ id, getTime, onTime, readOnly, embedded }) {
   const [, force] = useState(0);
   useEffect(() => notes.subscribe(() => force(x => x + 1)), []);
   useAccountVersion();
-  const [open, setOpen] = useState(false);
+  const [openState, setOpen] = useState(false);
+  const open = embedded || openState;
   const [edit, setEdit] = useState(null);       // { id } لملاحظة موجودة، أو { sec } لملاحظة جديدة
   const [copied, setCopied] = useState(false);
   const list = notes.list(id);
@@ -2687,19 +2718,12 @@ function NotesBox({ id, getTime, onTime, readOnly }) {
     } catch (e) {}
   };
 
-  return html`<section className="comments notes">
-    <div className="notes-head">
-      <button className="c-toggle" onClick=${() => setOpen(o => !o)} aria-expanded=${open}>
-        <${Icon} name="note" size=${16} />
-        <span>${t('myNotes')}</span>
-        ${list.length > 0 && html`<span className="c-count">${list.length}</span>`}
-        <span className=${'chev' + (open ? ' chev-open' : '')} aria-hidden="true">⌄</span>
-      </button>
-      ${!readOnly && (!full || adding) && html`<button className="note-add" onClick=${addNew}>
-        <${Icon} name=${adding ? 'check' : 'plus'} size=${14} />${adding ? t('save') : t('noteAdd')}
-      </button>`}
-    </div>
-    ${open && html`<div className="c-body">
+  const addBtn = !readOnly && (!full || adding) && html`<button className="note-add" onClick=${addNew}>
+    <${Icon} name=${adding ? 'check' : 'plus'} size=${14} />${adding ? t('save') : t('noteAdd')}
+  </button>`;
+  // داخل بطاقة «ملاحظاتي | التعليقات»: المحتوى فقط، وزر الإضافة أعلاه
+  const body = html`<div className="c-body">
+      ${embedded && addBtn && html`<div className="notes-add-row">${addBtn}</div>`}
       ${edit && !edit.id && html`<${NoteEditor} key=${'new' + edit.k} lid=${id} sec=${edit.sec} maxSec=${maxSec}
         getTime=${getTime} onClose=${() => setEdit(null)} saveRef=${saveRef} />`}
 
@@ -2730,7 +2754,20 @@ function NotesBox({ id, getTime, onTime, readOnly }) {
         </span>
         ${list.length > 0 && html`<button type="button" className="link-btn" onClick=${copyAll}>${copied ? t('copied') : t('notesCopyAll')}</button>`}
       </div>
-    </div>`}
+    </div>`;
+  if (embedded) return body;
+
+  return html`<section className="comments notes">
+    <div className="notes-head">
+      <button className="c-toggle" onClick=${() => setOpen(o => !o)} aria-expanded=${open}>
+        <${Icon} name="note" size=${16} />
+        <span>${t('myNotes')}</span>
+        ${list.length > 0 && html`<span className="c-count">${list.length}</span>`}
+        <span className=${'chev' + (open ? ' chev-open' : '')} aria-hidden="true">⌄</span>
+      </button>
+      ${addBtn}
+    </div>
+    ${open && body}
   </section>`;
 }
 
@@ -3252,10 +3289,8 @@ function LecturePage({ id, variant, player }) {
       </div>
     </div>
     ${balCfg && html`<${BalanceCard} lid=${id} stage=${balAt} view=${balV} />`}
-    <${NotesBox} id=${id} getTime=${getTime} onTime=${jumpTo} readOnly=${fast} />
-    ${!fast && (online
-      ? html`<${CommentsBox} lid=${id} list=${comments} getTime=${getTime} onTime=${jumpTo} />`
-      : html`<p className="tab-hint">${t('commentsNeedNet')}</p>`)}
+    ${fast ? html`<${NotesBox} id=${id} getTime=${getTime} onTime=${jumpTo} readOnly=${true} />`
+      : html`<${LectureTabs} id=${id} comments=${comments} getTime=${getTime} onTime=${jumpTo} online=${online} />`}
     <p className="foot-link"><button className="link-btn muted" onClick=${() => go('#/feedback')}>${t('reportProblem')}</button></p>
     ${unlocked && html`<p className="toast toast-float" role="status" onClick=${() => setUnlocked(false)}>${t('silUnlocked')}</p>`}
   </div>`;

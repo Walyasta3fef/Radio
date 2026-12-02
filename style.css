@@ -1467,3 +1467,31 @@ button:active:not(:disabled) { scale: var(--press, .95); }
 .cc-side { display: flex; flex-direction: column; align-items: center; gap: 6px; flex-shrink: 0; }
 .sil-mini { width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: var(--muted); background: var(--sunken); }
 .sil-mini.on { background: var(--course); color: var(--course-ink); }
+/* =====================
+   مشغّل اللقاء أكثر تماسكًا: حواف أقل، ودوائر أصغر وأقرب، ولا مساحة لسطر الحالة إذا كان فارغًا
+   ===================== */
+.lecture .panel { padding: 16px 16px 12px; }
+.lecture .lecture-title { margin-bottom: 4px; }
+.lecture .status:not(:has(*)) { display: none; }
+.lecture .status { margin: 8px 0 0; }
+.lecture .times { margin-bottom: 0; }
+.lecture .controls { gap: 18px; margin: 6px 0 0; }
+.lecture .controls .play { width: 64px !important; height: 64px !important; }
+.lecture .controls .skip { width: 44px; height: 44px; }
+.tools-row { margin-top: 10px; padding-top: 8px; }
+.tool-btn { min-width: 36px; height: 36px; border-radius: 10px; padding: 0 6px; }
+.sil-chip { padding: 0 10px; }
+.tools-row .dl-icon { width: 36px; height: 36px; border: 0; background: none; }
+/* «ملاحظاتي | التعليقات» */
+.lec-tabs { padding: 0; overflow: hidden; }
+.lt-head { display: flex; align-items: center; gap: 4px; padding: 6px; }
+.lt-tab {
+  flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 40px; border-radius: 12px; font-size: 14px; font-weight: 700; color: var(--muted);
+}
+.lt-tab.on { background: var(--sunken); color: var(--text); }
+.lt-tab .c-count { font-size: 11.5px; }
+.lt-head .chev { padding: 0 8px; color: var(--faint); }
+.lt-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--live); }
+.lec-tabs > .c-body, .lec-tabs > .tab-hint { padding: 4px 14px 14px; margin: 0; }
+.notes-add-row { display: flex; justify-content: flex-start; margin-bottom: 10px; }
