@@ -80,7 +80,7 @@ const STRINGS = {
   miniClose: 'إخفاء المشغّل',
   coreTitle: 'الأساسيات',
   continueTitle: 'تابع من حيث توقفت',
-  weekBetter: 'استمعت هذا الأسبوع أكثر من {p}% من المستمعين',
+  weekBetter: 'سبقتَ {p}% من المستمعين هذا الأسبوع',
   communityWeek: 'استمع المجتمع هذا الأسبوع {n} ساعة',
   pathTitle: 'طريقك',
   pathLevelTitle: 'الكورس كاملًا {times}',

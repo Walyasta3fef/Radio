@@ -2214,11 +2214,13 @@ function ContinueCard({ player }) {
       <button className="cc-info" onClick=${() => go(lectureHash(id, 'normal'))}>
         <small>${active ? t('playingHere') : lap ? t('lapContinue', { lap: lapName(lap.n) }) : t(started ? 'continueTitle' : 'startCourse')}</small>
         <span className="cc-title">${l.title}</span>
-        ${started && pos > 0 && html`<span className="cc-left">${t('minutesLeft', { n: left })}</span>`}
-        ${started && pos > 0 && html`<span className="cc-bar" aria-hidden="true"><span style=${{ width: pct + '%' }}></span></span>`}
+        ${started && pos > 0 && html`<span className="cc-prog">
+          <span className="cc-bar" aria-hidden="true"><span style=${{ width: pct + '%' }}></span></span>
+          <span className="cc-left">${t('minutesLeft', { n: left })}</span>
+        </span>`}
         ${better != null && html`<span className="cc-better">${t('weekBetter', { p: better })}</span>`}
       </button>
-      <${PlayButton} size=${48} active=${active || (mine && player.status === 'loading')} status=${mine ? player.status : null}
+      <${PlayButton} size=${44} active=${active || (mine && player.status === 'loading')} status=${mine ? player.status : null}
         onClick=${() => (active ? player.stop() : playContinue(player, id))} />
     </div>
   </section>`;
@@ -5205,6 +5207,9 @@ function MiniPlayer({ player, route }) {
   const fastCourse = isLecture && player.variant === 'fast';
   if (isLecture && route.page === 'lecture' && route.id === player.lectureId && route.variant === player.variant) return null;
   if (!isLecture && route.page === 'radio' && route.mode === player.mode) return null;
+  // في الرئيسية لا يتكرر ما يظهر في كارتيها: الراديو دائمًا، ولقاء الكورس الذي يعرضه كارت «تابع»
+  if (route.page === 'home' && (!isLecture || (player.variant === 'normal' && COURSE_ORDER.includes(player.lectureId)
+    && (player.isPlaying || player.status === 'loading' || progress.midListen(player.lectureId))))) return null;
   const id = isLecture ? player.lectureId : (player.live && player.live.track.id);
   if (!id || !LECTURE_BY_ID[id]) return null;
   const paused = !player.isPlaying;
