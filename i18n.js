@@ -618,6 +618,13 @@ const STRINGS = {
   noComments: 'لا توجد تعليقات بعد، كن أول من يعلّق.',
   sortNewest: 'الأحدث',
   sortByTime: 'حسب الوقت في اللقاء',
+  // «ما تعلّمتُه اليوم»: نوع تعليق بعنوان خاص
+  learnedTitle: '💡 ما تعلّمتُه اليوم',
+  learnedPromptSmall: 'أوشكتَ على إنهاء اللقاء',
+  learnedPrompt: 'ما الذي تعلّمتَه اليوم؟',
+  learnedPlaceholder: 'اكتب ما تعلّمتَه من هذا اللقاء…',
+  learnedFilter: '💡 ما تعلّموه',
+  learnedRemove: 'إزالة عنوان «ما تعلّمتُه اليوم»',
   jumpTo: 'الانتقال إلى {t}',
 
   facebook: 'مجموعة فيسبوك',

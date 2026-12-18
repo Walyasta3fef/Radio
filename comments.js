@@ -3,6 +3,7 @@
 // المكان (lid): رمز لقاء مثل L05، أو general للتعليقات العامة على الموقع
 // كل تعليق: t النص، s أول وقت مذكور فيه بالثواني، n رقم الاسم المعروض، ts وقت الإرسال
 // والرد يحمل أيضًا: p رقم التعليق الأصلي، و r رقم صاحب التعليق المردود عليه
+// lt: تعليق «ما تعلّمتُه اليوم» (للتعليق الأصلي فقط، لا للرد)، ويستطيع المشرف إزالة العلامة
 // المستويات اثنان فقط: تعليق، ورد عليه
 // لا يمكن تعديل التعليق أو حذفه إلا من لوحة Firebase
 // =====================
@@ -154,7 +155,8 @@ const commentsApi = {
   canWrite: () => staff.isStaff || (account.loggedIn && !!account.nick),
 
   // parent: التعليق الأصلي عند الرد { id, n, a, pf }
-  async add(lid, text, parent) {
+  // opts.learned: تعليق «ما تعلّمتُه اليوم»
+  async add(lid, text, parent, opts) {
     text = String(text || '').trim();
     if (!this.canWrite()) return { error: 'commentNeedName' };
     if (!text) return { error: 'commentEmpty' };
@@ -173,6 +175,7 @@ const commentsApi = {
     }
     const s = firstTime(text, maxSecOf(lid));
     if (s != null) item.s = s;
+    if (opts && opts.learned && !parent) item.lt = true;
     if (parent) {
       item.p = parent.id;
       if (parent.n) item.r = parent.n;
@@ -188,13 +191,15 @@ const commentsApi = {
         // ختم آخر تعليق: القواعد ترفض تعليقًا جديدًا قبل مرور 30 ثانية
         ['rate/' + account.uid]: firebase.database.ServerValue.TIMESTAMP,
       })));
-      try { await write(); }
-      catch (e) {
-        // إن رُفضت المرتبة (تغيّرت لحظة الكتابة، أو قبل نشر القواعد) يُكتب التعليق بدونها
-        if (item.b == null) throw e;
-        delete item.b;
-        await write();
+      // إن رُفضت المرتبة (تغيّرت لحظة الكتابة) أو علامة «ما تعلّمتُه اليوم» (قبل نشر القواعد)
+      // يُكتب التعليق بدونهما، فلا يضيع نص الكاتب
+      let err = null;
+      for (const drop of [null, 'b', 'lt']) {
+        if (drop) { if (item[drop] == null) continue; delete item[drop]; }
+        try { await write(); err = null; break; } catch (e) { err = e; }
       }
+      if (err) throw err;
+      if (opts && opts.learned && !parent && !item.lt) errLog.add('learned label rejected');
       storage.set(COMMENT_LAST_KEY, String(Date.now()));
       if (LECTURE_BY_ID[lid]) {
         // نسخة مختصرة لقسم أحدث التعليقات بنفس وقت التعليق، وزيادة عدّاد اللقاء
@@ -275,6 +280,19 @@ const commentsApi = {
     } catch (e) {
       errLog.add('edit: ' + (e && (e.code || e.message)));
       return { error: 'editFailed' };
+    }
+  },
+
+  // إزالة علامة «ما تعلّمتُه اليوم» من تعليق (للمشرف فقط)، ويبقى التعليق نفسه
+  async removeLearned(lid, c) {
+    if (!navigator.onLine) return { error: 'needOnline' };
+    try {
+      await withTimeout(this.ref(lid).child(c.id).child('lt').remove());
+      logEvent('learned_label_removed');
+      return { ok: true };
+    } catch (e) {
+      errLog.add('learned remove: ' + (e && (e.code || e.message)));
+      return { error: 'saveFailed' };
     }
   },
 

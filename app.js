@@ -1915,8 +1915,10 @@ function MentionPicker({ pick, setPick, onInsert, onClose }) {
 }
 
 // نموذج كتابة تعليق أو رد
-function CommentForm({ lid, parent, getTime, onDone, onCancel, compact, placeholder, submitLabel, autoFocus }) {
+function CommentForm({ lid, parent, getTime, onDone, onCancel, compact, placeholder, submitLabel, autoFocus, learned }) {
   const [text, setText] = useState('');
+  // «ما تعلّمتُه اليوم»: يُحدَّد مسبقًا عند الفتح من زر المشغّل، والضغط على ✕ يجعله تعليقًا عاديًا
+  const [lt, setLt] = useState(!!learned && !parent);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [sent, setSent] = useState(false);
@@ -1939,7 +1941,7 @@ function CommentForm({ lid, parent, getTime, onDone, onCancel, compact, placehol
       body = joinText(text, s);
     }
     setBusy(true); setError(null); setSent(false);
-    const res = await commentsApi.add(lid, body, parent);
+    const res = await commentsApi.add(lid, body, parent, { learned: lt });
     setBusy(false);
     if (res.error) {
       setText(body); setPick(null);
@@ -1949,8 +1951,11 @@ function CommentForm({ lid, parent, getTime, onDone, onCancel, compact, placehol
 
   return html`<form className=${'c-form' + (compact ? ' reply-form' : '')} onSubmit=${submit}>
     ${!compact && html`<div className="c-as">${t('commentAs')} <b>${staff.isStaff ? staff.name : authorName(account.nick, null, null)}</b></div>`}
-    <textarea value=${text} maxLength=${COMMENT_MAX} rows=${compact ? 2 : 3}
-      placeholder=${placeholder || (compact ? t('replyPlaceholder', { name: authorName(parent.n, parent.a, parent.pf) }) : (withTime ? t('commentPlaceholder') : t('commentPlaceholderGeneral')))}
+    ${lt && html`<span className="type-chip">${t('learnedTitle')}
+      <button type="button" className="type-chip-x" onClick=${() => setLt(false)} aria-label=${t('cancel')}>✕</button>
+    </span>`}
+    <textarea value=${text} maxLength=${COMMENT_MAX} rows=${compact ? 2 : 3} className=${lt ? 'learn-ta' : ''}
+      placeholder=${lt ? t('learnedPlaceholder') : placeholder || (compact ? t('replyPlaceholder', { name: authorName(parent.n, parent.a, parent.pf) }) : (withTime ? t('commentPlaceholder') : t('commentPlaceholderGeneral')))}
       autoFocus=${!!autoFocus}
       aria-label=${t('commentPlaceholderGeneral')}
       onInput=${e => { setText(e.target.value); setSent(false); }}></textarea>
@@ -1966,7 +1971,7 @@ function CommentForm({ lid, parent, getTime, onDone, onCancel, compact, placehol
     ${error && html`<p className="form-error">${error}</p>`}
     ${sent && !compact && html`<p className="c-sent">${t('commentSent')}</p>`}
     <div className="c-actions">
-      <button className="small-btn c-send" type="submit" disabled=${busy || (!text.trim() && !pick)}>
+      <button className=${'small-btn c-send' + (lt ? ' learn-send' : '')} type="submit" disabled=${busy || (!text.trim() && !pick)}>
         ${busy ? t('pleaseWait') : (submitLabel || (compact ? t('sendReply') : t('sendComment')))}
       </button>
       ${onCancel && html`<button type="button" className="link-btn muted" onClick=${onCancel}>${t('cancel')}</button>`}
@@ -2039,6 +2044,11 @@ function CommentMenu({ c, lid, replies, reports, onEdit, onNotice }) {
   if (account.loggedIn && !isMine(c) && !c.a) items.push(reported
     ? html`<span key="r" className="menu-item muted">${t('reported')}</span>`
     : html`<button key="r" className="menu-item" onClick=${report}>${t('reportPost')}</button>`);
+  if (staff.isMod && c.lt && !c.p) items.push(html`<button key="l" className="menu-item" onClick=${async () => {
+    setOpen(false);
+    const r = await commentsApi.removeLearned(lid, c);
+    if (r.error) onNotice(t(r.error));
+  }}>${t('learnedRemove')}</button>`);
   if (staff.isMod && reportCount > 0) items.push(html`<button key="s" className="menu-item" onClick=${() => { setOpen(false); reactions.clearReports(c.id); }}>${t('ignoreReports')}</button>`);
   if (own || staff.isMod) items.push(html`<button key="d" className="menu-item danger" onClick=${del}>${t('delete')}</button>`);
   if (!items.length) return null;
@@ -2081,7 +2091,7 @@ function CommentEdit({ lid, c, onDone }) {
 // وقت التعليق، ومعه «معدّل» إن عدّله صاحبه
 const commentWhen = (c) => relTime(c.ts) + (c.ed ? ' · ' + t('edited') : '');
 
-function CommentsBox({ lid, list, getTime, onTime, startOpen, title, embedded }) {
+function CommentsBox({ lid, list, getTime, onTime, startOpen, title, embedded, learnReq }) {
   useAccountVersion();
   const focus = pendingFocus && pendingFocus.lid === lid ? pendingFocus.cid : null;
   const [openState, setOpen] = useState(!!startOpen || !!focus);
@@ -2130,6 +2140,18 @@ function CommentsBox({ lid, list, getTime, onTime, startOpen, title, embedded })
   };
   // خانة الكتابة مطوية خلف زر «اكتب تعليقًا» حتى تظهر التعليقات مباشرة
   const [composing, setComposing] = useState(false);
+  // زر «ما الذي تعلّمتَه اليوم؟» في المشغّل يفتح الخانة ونوع «ما تعلّمتُه اليوم» محدد
+  const [learnPreset, setLearnPreset] = useState(!!learnReq);
+  const formRef = useRef(null);
+  useEffect(() => {
+    if (!learnReq) return;
+    setComposing(true); setLearnPreset(true);
+    const id = setTimeout(() => { if (formRef.current) formRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 350);
+    return () => clearTimeout(id);
+  }, [learnReq]);
+  const closeComposer = () => { setComposing(false); setLearnPreset(false); };
+  const nLearned = list.filter(c => c.lt && !c.p).length;
+  useEffect(() => { if (sort === 'learned' && !nLearned) setSort('new'); }, [nLearned, sort]);
 
   // فتح اللقاء من «أحدث التعليقات»: التمرير إلى التعليق وإبرازه
   useEffect(() => {
@@ -2150,6 +2172,7 @@ function CommentsBox({ lid, list, getTime, onTime, startOpen, title, embedded })
       else tops.push(c);
     });
     Object.values(replies).forEach(r => r.sort((a, b) => (a.ts || 0) - (b.ts || 0)));
+    if (sort === 'learned') { const l = tops.filter(c => c.lt); tops.length = 0; tops.push(...l); }
     if (sort === 'time') tops.sort((a, b) => (a.s ?? Infinity) - (b.s ?? Infinity) || (b.ts || 0) - (a.ts || 0));
     else tops.sort((a, b) => (b.ts || 0) - (a.ts || 0));
     return { tops, replies };
@@ -2157,8 +2180,9 @@ function CommentsBox({ lid, list, getTime, onTime, startOpen, title, embedded })
 
   const replyButton = (top, target) => canWrite && html`<button onClick=${() => setReplyFor({ top: top.id, n: target.n, a: target.a, pf: target.pf })}>${t('reply')}</button>`;
 
-  const item = (c, top, isReply) => html`<li key=${c.id} id=${'c-' + c.id} className=${'c-item' + (highlight === c.id ? ' focus' : '') + (wasNew(c) ? ' is-new' : '')}>
+  const item = (c, top, isReply) => html`<li key=${c.id} id=${'c-' + c.id} className=${'c-item' + (highlight === c.id ? ' focus' : '') + (wasNew(c) ? ' is-new' : '') + (c.lt && !isReply ? ' c-learned' : '')}>
     <div className="c-meta"><${CommentAuthor} c=${c} toMe=${toMe(c)} /><span>${commentWhen(c)}</span></div>
+    ${c.lt && !isReply && html`<span className="learn-tag">${t('learnedTitle')}</span>`}
     ${editing === c.id
       ? html`<${CommentEdit} lid=${lid} c=${c} onDone=${() => setEditing(null)} />`
       : html`<${CommentText} text=${c.t} maxSec=${maxSec} onTime=${onTime} replyTo=${isReply && (c.r || c.ra) ? authorName(c.r, c.ra, c.rp) : null} />`}
@@ -2186,16 +2210,17 @@ function CommentsBox({ lid, list, getTime, onTime, startOpen, title, embedded })
       ${!composing
         ? html`<button className="composer-fake" onClick=${() => setComposing(true)}>${t('writeComment')}</button>`
         : canWrite
-          ? html`<${CommentForm} lid=${lid} getTime=${getTime} autoFocus
-              onDone=${() => { setComposing(false); setSort('new'); flash(t('commentSent')); }} onCancel=${() => setComposing(false)} />`
-          : html`<div className="c-login">
+          ? html`<div ref=${formRef}><${CommentForm} key=${learnPreset ? 'l' + learnReq : 'n'} lid=${lid} getTime=${getTime} autoFocus learned=${learnPreset}
+              onDone=${() => { closeComposer(); setSort('new'); flash(t('commentSent')); }} onCancel=${closeComposer} /></div>`
+          : html`<div className="c-login" ref=${formRef}>
               <p>${account.loggedIn ? t('commentPreparing') : t('commentNeedName')}</p>
               ${!account.loggedIn && html`<button className="small-btn" onClick=${() => go('#/account')}>${t('createNameShort')}</button>`}
             </div>`}
 
-      ${maxSec > 0 && tops.length > 1 && html`<div className="c-sort">
+      ${(maxSec > 0 && tops.length > 1 || nLearned > 0) && html`<div className="c-sort">
         <button className=${sort === 'new' ? 'on' : ''} onClick=${() => setSort('new')}>${t('sortNewest')}</button>
-        <button className=${sort === 'time' ? 'on' : ''} onClick=${() => setSort('time')}>${t('sortByTime')}</button>
+        ${maxSec > 0 && (tops.length > 1 || sort !== 'new') && html`<button className=${sort === 'time' ? 'on' : ''} onClick=${() => setSort('time')}>${t('sortByTime')}</button>`}
+        ${nLearned > 0 && html`<button className=${'learn-f' + (sort === 'learned' ? ' on' : '')} onClick=${() => setSort('learned')}>${t('learnedFilter')}<i>${nLearned}</i></button>`}
       </div>`}
 
       ${list === LOADING_LIST ? html`<${Skeleton} />` : list.length === 0 && html`<p className="hint center-text">${t('noComments')}</p>`}
@@ -2215,7 +2240,7 @@ function CommentsBox({ lid, list, getTime, onTime, startOpen, title, embedded })
 
 // «ملاحظاتي | التعليقات» في بطاقة واحدة بتبويبين تحت مشغّل اللقاء.
 // تبدأ مطوية، والضغط على تبويب يفتحه، والضغط على المفتوح يطويه
-function LectureTabs({ id, comments, getTime, onTime, online }) {
+function LectureTabs({ id, comments, getTime, onTime, online, learnReq }) {
   const [, force] = useState(0);
   useEffect(() => notes.subscribe(() => force(x => x + 1)), []);
   const focus = pendingFocus && pendingFocus.lid === id;
@@ -2223,6 +2248,7 @@ function LectureTabs({ id, comments, getTime, onTime, online }) {
   const nNotes = notes.list(id).length;
   const unread = comments.filter(c => isNewComment(c, id)).length;
   const pick = (k) => setTab(x => (x === k ? null : k));
+  useEffect(() => { if (learnReq) setTab('comments'); }, [learnReq]);
   const tabBtn = (k, label, count, extra) => html`<button role="tab" aria-selected=${tab === k}
       className=${'lt-tab' + (tab === k ? ' on' : '')} onClick=${() => pick(k)}>
     ${label}${count > 0 && html`<span className="c-count">${count}</span>`}${extra}
@@ -2236,7 +2262,7 @@ function LectureTabs({ id, comments, getTime, onTime, online }) {
     </div>
     <${Collapse} open=${!!tab}>${tab === 'notes' ? html`<${NotesBox} key="n" id=${id} getTime=${getTime} onTime=${onTime} embedded />`
       : tab === 'comments' ? (online
-        ? html`<${CommentsBox} key="c" lid=${id} list=${comments} getTime=${getTime} onTime=${onTime} embedded />`
+        ? html`<${CommentsBox} key="c" lid=${id} list=${comments} getTime=${getTime} onTime=${onTime} embedded learnReq=${learnReq} />`
         : html`<p key="h" className="tab-hint">${t('commentsNeedNet')}</p>`) : null}<//>
   </section>`;
 }
@@ -3387,6 +3413,10 @@ function LecturePage({ id, variant, player }) {
   const [, bump] = useState(0);
   useEffect(() => notes.subscribe(() => bump(x => x + 1)), []);
   const noteMarks = fast ? [] : notes.list(id).filter(n => n.s != null).map(n => n.s);
+  // «ما الذي تعلّمتَه اليوم؟»: يظهر قرب نهاية اللقاء بعد سماع 80% منه على الأقل، ويختفي بعد أن يكتب المستمع تعليقًا من هذا النوع
+  const [learnReq, setLearnReq] = useState(0);
+  const learnShow = !fast && online && duration > 0 && time / duration >= 0.8 && heard >= 80
+    && !comments.some(c => c.lt && !c.p && isMine(c));
   const getTime = () => (current ? player.currentTime : savedPos());
 
   // الضغط على وقت في تعليق أو ملاحظة: الانتقال إلى تلك اللحظة وتشغيلها
@@ -3495,12 +3525,19 @@ function LecturePage({ id, variant, player }) {
         <${StatusLine} active=${active} status=${status} onRetry=${player.retry} />
         ${current && player.slowNet === id && html`<${SlowNetHint} id=${id} onClose=${player.hideSlowNet} />`}
         ${balAt >= 0 && html`<${BalancePrompt} stage=${balAt} onGo=${goBal} />`}
+        ${balAt < 0 && learnShow && html`<div className="bal-prompt learn-prompt">
+          <button className="bal-prompt-main" onClick=${() => setLearnReq(n => n + 1)}>
+            <span className="bal-prompt-ico" aria-hidden="true">💡</span>
+            <span className="bal-prompt-text"><small>${t('learnedPromptSmall')}</small><b>${t('learnedPrompt')}</b></span>
+            <span className="chev-go" aria-hidden="true">‹</span>
+          </button>
+        </div>`}
         ${!fast && html`<${LectureInfoBox} lid=${id} maxSec=${lec.normal} onTime=${jumpTo} />`}
       </div>
     </div>
     ${balCfg && html`<${BalanceCard} lid=${id} stage=${balAt} view=${balV} />`}
     ${fast ? html`<${NotesBox} id=${id} getTime=${getTime} onTime=${jumpTo} readOnly=${true} />`
-      : html`<${LectureTabs} id=${id} comments=${comments} getTime=${getTime} onTime=${jumpTo} online=${online} />`}
+      : html`<${LectureTabs} id=${id} comments=${comments} getTime=${getTime} onTime=${jumpTo} online=${online} learnReq=${learnReq} />`}
     <p className="foot-link"><button className="link-btn muted" onClick=${() => go('#/feedback')}>${t('reportProblem')}</button></p>
     ${unlocked && html`<p className="toast toast-float" role="status" onClick=${() => setUnlocked(false)}>${t('silUnlocked')}</p>`}
   </div>`;
