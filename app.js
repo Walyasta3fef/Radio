@@ -43,23 +43,211 @@ function haptic(ms = 8) {
   if (REDUCED_MOTION) return;
   try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {}
 }
-// النسبة الكبيرة تعدّ من الصفر حتى قيمتها عند فتح الصفحة، ثم تتبع القيمة مباشرة
-function CountPct({ value }) {
+// مُدد الحركات في JavaScript (مثيلات --mo-* في style.css)
+const MOTION = { count: 700, collapse: 260, list: 320, step: 35, maxList: 14, watch: 900, ease: 'cubic-bezier(.2, .8, .2, 1)' };
+
+// الرقم يعدّ من الصفر حتى قيمته عند أول ظهور له، ثم يتبع القيمة مباشرة
+function useCountUp(value) {
   const [shown, setShown] = useState(REDUCED_MOTION ? value : 0);
   const done = useRef(REDUCED_MOTION);
   useEffect(() => {
-    if (done.current) { setShown(value); return; }
+    if (done.current || !(value > 0)) { setShown(value); return; }
     let raf = 0;
-    const start = performance.now(), DUR = 700;
+    const start = performance.now();
     const step = (now) => {
-      const k = Math.min(1, (now - start) / DUR);
+      const k = Math.min(1, (now - start) / MOTION.count);
       setShown(value * (1 - Math.pow(1 - k, 3)));
       if (k < 1) raf = requestAnimationFrame(step); else done.current = true;
     };
     raf = requestAnimationFrame(step);
     return () => { cancelAnimationFrame(raf); done.current = true; };
   }, [value]);
-  return html`<${Pct} value=${shown} />`;
+  return shown;
+}
+// النسبة الكبيرة تعدّ من الصفر حتى قيمتها عند فتح الصفحة، ثم تتبع القيمة مباشرة
+function CountPct({ value }) {
+  return html`<${Pct} value=${useCountUp(value)} />`;
+}
+
+// أيقونة التشغيل والإيقاف: قطعتان تتحوّلان من مثلث إلى خطّين والعكس
+function PlayIcon({ on, size = 18 }) {
+  return html`<span className=${'pp' + (on ? ' on' : '')} style=${{ width: size, height: size }} aria-hidden="true"><i></i><i></i></span>`;
+}
+
+// ظهور عناصر القائمة واحدًا بعد الآخر عند فتح الصفحة (الظاهرة على الشاشة فقط)،
+// ومعها ما يصل بعد الفتح بقليل (مثل التعليقات). الحركة لا تبقى على العنصر بعد انتهائها
+const STAGGER_SEL = '.lesson, .c-item, .path-step, .post, .note-row, .reply';
+function staggerIn(root, watchMs = MOTION.watch) {
+  if (REDUCED_MOTION || !root || !root.animate) return () => {};
+  const seen = new WeakSet();
+  let n = 0;
+  const run = (els) => {
+    const vh = window.innerHeight;
+    for (const el of els) {
+      if (n >= MOTION.maxList) return;
+      if (seen.has(el)) continue;
+      seen.add(el);
+      const r = el.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > vh || !r.height) continue;
+      el.animate([{ opacity: 0, translate: '0 10px' }, { opacity: 1, translate: '0 0' }],
+        { duration: MOTION.list, delay: n * MOTION.step, easing: MOTION.ease, fill: 'backwards' });
+      n++;
+    }
+  };
+  run(root.querySelectorAll(STAGGER_SEL));
+  if (!window.MutationObserver) return () => {};
+  const mo = new MutationObserver((list) => {
+    const found = [];
+    list.forEach(m => m.addedNodes.forEach(node => {
+      if (node.nodeType !== 1) return;
+      if (node.matches(STAGGER_SEL)) found.push(node);
+      node.querySelectorAll(STAGGER_SEL).forEach(el => found.push(el));
+    }));
+    if (found.length) run(found);
+  });
+  mo.observe(root, { childList: true, subtree: true });
+  const timer = setTimeout(() => mo.disconnect(), watchMs);
+  return () => { clearTimeout(timer); mo.disconnect(); };
+}
+
+// قسم قابل للطي: يُفتح ويُطوى بتغيّر ارتفاعه، ويبقى محتواه ظاهرًا أثناء الطي حتى تنتهي الحركة.
+// لا يضيف أي عنصر حول المحتوى، فلا يتغيّر تنسيقه
+class Collapse extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { shown: !!props.open };
+    this.last = props.open ? props.children : null;
+    this.anim = null;
+    this.stopList = null;
+  }
+  static getDerivedStateFromProps(props, state) { return props.open && !state.shown ? { shown: true } : null; }
+  componentDidUpdate(prev) {
+    if (this.props.open && !prev.open) this.run(true);
+    else if (!this.props.open && prev.open) this.run(false);
+  }
+  componentWillUnmount() { if (this.anim) this.anim.cancel(); if (this.stopList) this.stopList(); }
+  run(opening) {
+    if (this.anim) { this.anim.cancel(); this.anim = null; }
+    let el = null;
+    try { el = ReactDOM.findDOMNode(this); } catch (e) {}
+    if (REDUCED_MOTION || !el || el.nodeType !== 1 || !el.animate) {
+      if (!opening) this.setState({ shown: false });
+      return;
+    }
+    const cs = getComputedStyle(el);
+    const full = { height: cs.height, paddingTop: cs.paddingTop, paddingBottom: cs.paddingBottom,
+      marginTop: cs.marginTop, marginBottom: cs.marginBottom, opacity: 1 };
+    const zero = { height: '0px', paddingTop: '0px', paddingBottom: '0px', marginTop: '0px', marginBottom: '0px', opacity: 0 };
+    el.style.overflow = 'hidden';
+    const a = el.animate(opening ? [zero, full] : [full, zero], { duration: MOTION.collapse, easing: MOTION.ease });
+    this.anim = a;
+    const clear = () => { el.style.overflow = ''; if (this.anim === a) this.anim = null; };
+    a.onfinish = () => { clear(); if (!opening && !this.props.open) this.setState({ shown: false }); };
+    a.oncancel = clear;
+    if (opening) {
+      if (this.stopList) this.stopList();
+      this.stopList = staggerIn(el, 600);
+    }
+  }
+  render() {
+    if (this.props.open) this.last = this.props.children;
+    if (!this.state.shown) return null;
+    return this.props.open ? this.props.children : this.last;
+  }
+}
+
+// النوافذ القابلة للإغلاق (data-swipe) تُسحب لأسفل على الجوال: تتبع الإصبع، وتُغلق إن سُحبت بما يكفي، وإلا عادت مكانها
+(function sheetSwipe() {
+  let st = null;
+  const reset = (sheet, back) => {
+    sheet.style.transition = ''; sheet.style.translate = ''; sheet.style.animation = '';
+    back.style.transition = ''; back.style.opacity = '';
+  };
+  const onMove = (e) => {
+    if (!st || e.touches.length !== 1) return;
+    const dy = e.touches[0].clientY - st.y0, dx = e.touches[0].clientX - st.x0;
+    if (!st.drag) {
+      if (Math.abs(dy) < 8 && Math.abs(dx) < 8) return;
+      if (dy <= 0 || Math.abs(dx) > Math.abs(dy) || st.sheet.scrollTop > 0) { finish(false); return; }
+      st.drag = true;
+      st.sheet.style.animation = 'none';
+      st.sheet.style.transition = 'none';
+    }
+    e.preventDefault();
+    const now = performance.now();
+    st.v = (dy - st.dy) / Math.max(1, now - st.t);
+    st.t = now;
+    st.dy = Math.max(0, dy);
+    st.sheet.style.translate = '0 ' + st.dy + 'px';
+  };
+  const finish = (released) => {
+    if (!st) return;
+    const { sheet, back, drag, dy, v } = st;
+    back.removeEventListener('touchmove', onMove);
+    st = null;
+    if (!released || !drag) return;
+    const close = dy > Math.min(120, sheet.offsetHeight * .3) || (dy > 30 && v > .45);
+    if (close) {
+      const ms = REDUCED_MOTION ? 0 : 200;
+      sheet.style.transition = 'translate ' + ms + 'ms ' + MOTION.ease;
+      sheet.style.translate = '0 calc(100% + 40px)';
+      back.style.transition = 'opacity ' + ms + 'ms';
+      back.style.opacity = '0';
+      setTimeout(() => {
+        back.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        setTimeout(() => { if (back.isConnected) reset(sheet, back); }, 60);
+      }, ms);
+    } else {
+      sheet.style.transition = 'translate ' + (REDUCED_MOTION ? 0 : 240) + 'ms cubic-bezier(.2, .9, .3, 1.12)';
+      sheet.style.translate = '0 0';
+      setTimeout(() => { if (sheet.isConnected) reset(sheet, back); }, 260);
+    }
+  };
+  document.addEventListener('touchstart', (e) => {
+    if (st || e.touches.length !== 1 || !e.target.closest) return;
+    const sheet = e.target.closest('.modal-back[data-swipe] > .modal');
+    if (!sheet || window.innerWidth > 600) return;
+    if (e.target.closest('input, textarea, select, iframe, [contenteditable="true"]')) return;
+    const back = sheet.parentElement;
+    st = { sheet, back, y0: e.touches[0].clientY, x0: e.touches[0].clientX, dy: 0, v: 0, t: performance.now(), drag: false };
+    back.addEventListener('touchmove', onMove, { passive: false });
+  }, { passive: true });
+  document.addEventListener('touchend', () => finish(true), { passive: true });
+  document.addEventListener('touchcancel', () => finish(false), { passive: true });
+})();
+
+// الضغط على المشغّل العائم: يتوسّع إلى المشغّل الكامل في صفحته.
+// في المتصفحات التي تدعم انتقال العرض يتحوّل الشريط نفسه إلى المشغّل، وفي غيرها يكبر المشغّل عند ظهوره
+function openFromMini(hash, mini) {
+  if (REDUCED_MOTION || !mini) { go(hash); return; }
+  const root = document.documentElement;
+  if (!document.startViewTransition) {
+    root.classList.add('from-mini');
+    go(hash);
+    setTimeout(() => root.classList.remove('from-mini'), 700);
+    return;
+  }
+  let target = null;
+  mini.style.viewTransitionName = 'player';
+  try {
+    const vt = document.startViewTransition(() => new Promise(resolve => {
+      go(hash);
+      const start = Date.now();
+      const look = () => {
+        const p = !document.querySelector('.mini') && document.querySelector('.page .panel-wrap > .panel');
+        if (p) { target = p; p.style.viewTransitionName = 'player'; resolve(); }
+        else if (Date.now() - start > 700) resolve();
+        else setTimeout(look, 16);
+      };
+      look();
+    }));
+    const clean = () => { mini.style.viewTransitionName = ''; if (target) target.style.viewTransitionName = ''; };
+    vt.finished.then(clean, clean);
+    if (vt.ready) vt.ready.catch(() => {});
+  } catch (e) {
+    mini.style.viewTransitionName = '';
+    go(hash);
+  }
 }
 
 // =====================
@@ -168,6 +356,8 @@ function onNavigate(route) {
   }
   const fromLecture = NAV.prevPage === 'lecture';
   NAV.prevPage = route.page;
+  // الصفحة الجديدة فقط تُظهر قوائمها بالتتابع؛ الرجوع يعيد الصفحة كما كانت
+  NAV.enter = back || (route.page === 'course' && fromLecture && NAV.lastLecture) ? 'back' : 'push';
   if (route.page === 'lecture') NAV.lastLecture = route.id;
   // الرجوع إلى الكورس من لقاء: اللقاء نفسه في وسط الشاشة، حتى لو تنقّل المستمع بين اللقاءات
   if (route.page === 'course' && fromLecture && NAV.lastLecture) { centerLesson(NAV.lastLecture); return; }
@@ -1299,13 +1489,15 @@ function TotalStats() {
     });
     return () => ref.off('value', l);
   }, []);
+  const subs = useCountUp(stats.subscribers);
+  const secs = useCountUp(stats.listen_seconds);
   // كبسولة واحدة صغيرة: «17 مشتركًا · 38 ساعة»
   return html`<div className="chip stats">
-    <span><b>${fmtCount(stats.subscribers)}</b> <small>${t('subscribersStat')}</small></span>
+    <span><b>${fmtCount(subs)}</b> <small>${t('subscribersStat')}</small></span>
     <span className="stats-dot" aria-hidden="true">·</span>
     ${stats.listen_seconds < 3600
-      ? html`<span><b>${fmtCount(stats.listen_seconds / 60)}</b> <small>${t('statMinutesShort')}</small></span>`
-      : html`<span><b>${fmtCount(stats.listen_seconds / 3600)}</b> <small>${t('statHoursShort')}</small></span>`}
+      ? html`<span><b>${fmtCount(secs / 60)}</b> <small>${t('statMinutesShort')}</small></span>`
+      : html`<span><b>${fmtCount(secs / 3600)}</b> <small>${t('statHoursShort')}</small></span>`}
   </div>`;
 }
 
@@ -1395,8 +1587,9 @@ function CommunityWeek() {
     const cb = ref.on('value', snap => setSec(snap.val() || 0), () => {});
     return () => ref.off('value', cb);
   }, []);
+  const shown = useCountUp(sec >= 3600 ? sec : 0);
   if (!sec || sec < 3600) return null;
-  return html`<p className="community-week"><${Icon} name="chat" size=${14} />${t('communityWeek', { n: fmtCount(sec / 3600) })}</p>`;
+  return html`<p className="community-week"><${Icon} name="chat" size=${14} />${t('communityWeek', { n: fmtCount(Math.max(3600, shown) / 3600) })}</p>`;
 }
 
 function FacebookLink() {
@@ -2016,7 +2209,7 @@ function CommentsBox({ lid, list, getTime, onTime, startOpen, title, embedded })
       ${!open && unread > 0 && html`<span className="c-new">${t('newCount', { n: unread })}</span>`}
       <span className=${'chev' + (open ? ' chev-open' : '')} aria-hidden="true">⌄</span>
     </button>
-    ${open && body}
+    <${Collapse} open=${open}>${body}<//>
   </section>`;
 }
 
@@ -2041,10 +2234,10 @@ function LectureTabs({ id, comments, getTime, onTime, online }) {
         tab !== 'comments' && unread > 0 && html`<span className="lt-dot" aria-label=${t('newCount', { n: unread })}></span>`)}
       <span className=${'chev' + (tab ? ' chev-open' : '')} aria-hidden="true">⌄</span>
     </div>
-    ${tab === 'notes' && html`<${NotesBox} id=${id} getTime=${getTime} onTime=${onTime} embedded />`}
-    ${tab === 'comments' && (online
-      ? html`<${CommentsBox} lid=${id} list=${comments} getTime=${getTime} onTime=${onTime} embedded />`
-      : html`<p className="tab-hint">${t('commentsNeedNet')}</p>`)}
+    <${Collapse} open=${!!tab}>${tab === 'notes' ? html`<${NotesBox} key="n" id=${id} getTime=${getTime} onTime=${onTime} embedded />`
+      : tab === 'comments' ? (online
+        ? html`<${CommentsBox} key="c" lid=${id} list=${comments} getTime=${getTime} onTime=${onTime} embedded />`
+        : html`<p key="h" className="tab-hint">${t('commentsNeedNet')}</p>`) : null}<//>
   </section>`;
 }
 
@@ -2082,7 +2275,7 @@ function RecentComments({ player }) {
       ${!open && unread > 0 && html`<span className="c-new">${t('newCount', { n: unread })}</span>`}
       <span className=${'chev' + (open ? ' chev-open' : '')} aria-hidden="true">⌄</span>
     </button>
-    ${open && html`<div className="c-body">
+    <${Collapse} open=${open}>${html`<div className="c-body">
       ${list === LOADING_LIST ? html`<${Skeleton} />` : list.length === 0 && html`<p className="hint center-text">${t('noComments')}</p>`}
       <ul className="c-list">
         ${list.map(c => {
@@ -2095,7 +2288,7 @@ function RecentComments({ player }) {
         })}
       </ul>
       ${list.length >= limit && html`<button className="small-btn feed-more" onClick=${() => setLimit(l => l + 10)}>${t('showMore')}</button>`}
-    </div>`}
+    </div>`}<//>
   </section>`;
 }
 
@@ -2121,7 +2314,7 @@ function PlayButton({ active, status, onClick, size = 72 }) {
       style=${{ width: size, height: size }}
       onClick=${(e) => { haptic(); onClick(e); }} aria-label=${showPause ? t('pause') : t('play')}>
     ${busy ? html`<span className="spinner"></span>`
-      : html`<span key=${showPause ? 'pause' : 'play'} className="ico-swap"><${Icon} name=${showPause ? 'pause' : 'play'} size=${Math.round(size * 0.38)} /></span>`}
+      : html`<${PlayIcon} on=${showPause} size=${Math.round(size * 0.38)} />`}
   </button>`;
 }
 
@@ -2239,7 +2432,7 @@ function PathCard() {
 // الضغط على الكارت يفتح صفحة اللقاء، وقبل أي استماع يصير «ابدأ الكورس»
 // نافذة النصيحة قبل تشغيل «حذف السكتات» (واحدة في صفحة اللقاء وكارت «تابع»)
 function SilAskModal({ onStay, onGo }) {
-  return html`<div className="modal-back" onClick=${onStay}>
+  return html`<div className="modal-back" data-swipe="1" onClick=${onStay}>
     <div className="modal sil-ask" role="dialog" aria-modal="true" onClick=${e => e.stopPropagation()}>
       <p>${t('skipSilencesAdvice')}</p>
       <div className="modal-actions">
@@ -2784,7 +2977,7 @@ function NotesBox({ id, getTime, onTime, readOnly, embedded }) {
       </button>
       ${addBtn}
     </div>
-    ${open && body}
+    <${Collapse} open=${open}>${body}<//>
   </section>`;
 }
 
@@ -3043,7 +3236,7 @@ function BalSection({ lid, sec, open, onToggle }) {
       <span className="bal-sec-meta">${rows.length ? t('balMeta', { n: rows.length, w: total }) : t('balEmpty')}</span>
       <span className=${'chev' + (open ? ' chev-open' : '')} aria-hidden="true">⌄</span>
     </button>
-    ${open && html`<div className="bal-sec-body">
+    <${Collapse} open=${open}>${html`<div className="bal-sec-body">
       ${rows.length > 0 && html`<ol className="bal-rows">
         ${rows.map((r, i) => html`<${BalRow} key=${r.id} lid=${lid} row=${r} n=${i + 1}
           picking=${picking === r.id} onPick=${(v) => setPicking(v === undefined || (v && v.nativeEvent) ? (picking === r.id ? null : r.id) : v)} />`)}
@@ -3055,7 +3248,7 @@ function BalSection({ lid, sec, open, onToggle }) {
             onInput=${e => setText(e.target.value)} />
           ${text.trim() && html`<button type="submit" className="bal-add-btn" onMouseDown=${e => e.preventDefault()} aria-label=${t('balAdd')}><${Icon} name="plus" size=${16} /></button>`}
         </form>`}
-    </div>`}
+    </div>`}<//>
   </div>`;
 }
 
@@ -3438,14 +3631,14 @@ function CommunityPage({ focus }) {
         </button>
         ${menu(p, false)}
       </div>
-      ${open && html`<div className="post-replies">
+      <${Collapse} open=${open}>${html`<div className="post-replies">
         ${rs.length > 0 && html`<ul className="reply-list">${rs.map(r => replyItem(r, p))}</ul>`}
         ${canWrite
           ? html`<${CommentForm} key=${p.id + '-' + (target.n || target.a)} lid=${GENERAL_ID} compact parent=${{ id: p.id, ...target }}
               onDone=${() => setReplyTo(x => ({ ...x, [p.id]: null }))}
               onCancel=${replyTo[p.id] ? () => setReplyTo(x => ({ ...x, [p.id]: null })) : null} />`
           : html`<button className="link-btn" onClick=${() => go('#/account')}>${t('createNameShort')}</button>`}
-      </div>`}
+      </div>`}<//>
     </article>`;
   };
 
@@ -4027,7 +4220,7 @@ function StaffSection({ title, badge, children }) {
       ${badge > 0 && html`<span className="c-count">${badge}</span>`}
       <span className=${'chev' + (open ? ' chev-open' : '')} aria-hidden="true">⌄</span>
     </button>
-    ${open && html`<div className="staff-sec-body">${children}</div>`}
+    <${Collapse} open=${open}>${html`<div className="staff-sec-body">${children}</div>`}<//>
   </section>`;
 }
 
@@ -4189,6 +4382,7 @@ function ReportPage() {
   const pr = periodRange(period, 1);
   const prev = progress.stats(dayKey(pr.from), dayKey(pr.to));
   const total = st.total;
+  const totalShown = useCountUp(total);
 
   const bars = r.buckets.map(b => {
     const from = dayKey(b.from), to = dayKey(b.to);
@@ -4227,7 +4421,7 @@ function ReportPage() {
         : html`<div>
             <div className="rep-total">
               <small>${t('listenTime')}</small>
-              <b>${fmtListen(total)}</b>
+              <b>${fmtListen(total >= 60 ? Math.max(60, totalShown) : total)}</b>
               ${compare && html`<span className=${'rep-compare' + (compare.up ? ' up' : '')}>${compare.up ? '↑' : '↓'} ${compare.text}</span>`}
             </div>
 
@@ -4313,7 +4507,7 @@ function InstallButton() {
 
   return html`<span>
     <button className="foot-btn" onClick=${onClick}><${Icon} name="download" size=${16} />${t('installApp')}</button>
-    ${help && html`<div className="modal-back" onClick=${() => setHelp(false)}>
+    ${help && html`<div className="modal-back" data-swipe="1" onClick=${() => setHelp(false)}>
       <div className="modal" role="dialog" aria-modal="true" onClick=${e => e.stopPropagation()}>
         <h2><${Icon} name="download" size=${18} />${t('installTitle')}</h2>
         <ol>${t(installSteps()).split('|').map((s, i) => html`<li key=${i}>${s}</li>`)}</ol>
@@ -4778,7 +4972,7 @@ function TzSCControls({ it, onEnded }) {
       <button className="tz-pbtn" disabled=${!sc.ready} onClick=${() => { haptic(); tzSC.toggle(); }}
           aria-label=${t(sc.playing ? 'pause' : 'play')}>
         ${!sc.ready ? html`<span className="spinner small"></span>`
-          : html`<span key=${sc.playing ? 'pa' : 'pl'} className="ico-swap"><${Icon} name=${sc.playing ? 'pause' : 'play'} size=${18} /></span>`}
+          : html`<${PlayIcon} on=${sc.playing} size=${18} />`}
       </button>
       ${sc.ready && html`<button className="skip tz-skip" onClick=${() => tzSC.skip(SKIP_SECONDS)} aria-label=${t('forward15')}>+15</button>`}
       </div>
@@ -5031,7 +5225,7 @@ function TzSuggest({ onClose, owner }) {
     setSent(true);
     setTimeout(onClose, 2200);
   };
-  return html`<div className="modal-back" onClick=${onClose}>
+  return html`<div className="modal-back" data-swipe="1" onClick=${onClose}>
     <form className="modal tz-sug" role="dialog" aria-modal="true" aria-labelledby="tz-sug-title" onClick=${e => e.stopPropagation()} onSubmit=${submit}>
       ${sent ? html`<div className="tz-sent">
           <span className="tz-sent-ico"><${Icon} name="check" size=${26} /></span>
@@ -5263,7 +5457,9 @@ function BottomNav({ route }) {
     if (normHash(location.hash) === tab.hash) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
     go(tab.hash);
   };
+  const at = NAV_TABS.findIndex(tab => tab.key === current);
   return html`<nav className="bottom-nav" aria-label=${t('navLabel')}>
+    <span className=${'nav-ind' + (at < 0 ? ' off' : '')} style=${{ '--i': Math.max(0, at), '--n': NAV_TABS.length }} aria-hidden="true"></span>
     ${NAV_TABS.map(tab => {
       const on = current === tab.key;
       return html`<button key=${tab.key} className=${'nav-item' + (on ? ' on' : '')} onClick=${() => press(tab)}
@@ -5308,12 +5504,12 @@ function MiniPlayer({ player, route }) {
   };
   return html`<div className=${'mini' + (isLecture ? '' : ' mini-radio') + (player.mode === 'fast' ? ' mode-fast' : '') + (fastCourse ? ' variant-fast' : '') + (paused ? ' mini-paused' : '')}>
     ${paused && html`<button className="mini-x" onClick=${() => setClosed(true)} aria-label=${t('miniClose')}>×</button>`}
-    <button className="mini-info" onClick=${() => go(target)}>
+    <button className="mini-info" onClick=${(e) => openFromMini(target, e.currentTarget.closest('.mini'))}>
       <b>${fastCourse ? t('courseFast') : t(MODE_LABEL[player.mode])}</b>
       <span>${LECTURE_BY_ID[id].title}</span>
     </button>
     <button className="mini-btn" onClick=${() => { haptic(); toggle(); }} aria-label=${t(paused ? 'play' : 'pause')}>
-      ${busy ? html`<span className="spinner small"></span>` : html`<span key=${paused ? 'play' : 'pause'} className="ico-swap"><${Icon} name=${paused ? 'play' : 'pause'} size=${18} /></span>`}
+      ${busy ? html`<span className="spinner small"></span>` : html`<${PlayIcon} on=${!paused} size=${18} />`}
     </button>
   </div>`;
 }
@@ -5391,6 +5587,12 @@ function App() {
       : ['tz', 'tzp'].includes(route.page) ? t('tzTitle')
       : route.page === 'lecture' ? shortTitle(route.id)
       : IS_STANDALONE ? t('appShortName') : t('appName');
+  }, [route]);
+
+  // قوائم الصفحة الجديدة تظهر بالتتابع (قبل أول رسم، فلا ترمش)
+  React.useLayoutEffect(() => {
+    if (NAV.enter === 'back') return undefined;
+    return staggerIn(document.querySelector('#root .page'));
   }, [route]);
 
   let page;

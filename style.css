@@ -16,6 +16,15 @@
    ===================== */
 :root {
   --nav-h: 0px;
+  /* الحركة: سرعات ومنحنيات موحّدة للموقع كله */
+  --mo-fast: 160ms;     /* ردّ اللمس والعناصر الصغيرة */
+  --mo-base: 240ms;     /* الظهور والاختفاء والتبديل */
+  --mo-slow: 340ms;     /* النوافذ والمشغّل ومؤشر التبويب */
+  --mo-pop: 420ms;      /* النطّات (القلب وأيقونة التبويب) */
+  --ease-out: cubic-bezier(.2, .8, .2, 1);
+  --ease-spring: cubic-bezier(.2, .9, .3, 1.12);
+  --ease-pop: cubic-bezier(.2, .9, .3, 1.4);
+  --ease-press: cubic-bezier(.2, .8, .3, 1.25);
   --bg: #0F1A17;
   --bg-2: #0B1411;
   --surface: #17261F;
@@ -47,7 +56,7 @@
 * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Tajawal', system-ui, sans-serif; }
 html, body { min-height: 100%; background: var(--bg); color: var(--text); }
 body { -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
-button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; transition: scale .16s cubic-bezier(.2, .8, .3, 1.25); }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; transition: scale var(--mo-fast) var(--ease-press); }
 a { color: inherit; text-decoration: none; }
 button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid var(--course); outline-offset: 2px; }
 
@@ -133,7 +142,7 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid 
 .card {
   width: 100%; text-align: right; background: var(--surface);
   border: 1px solid var(--line); border-radius: 20px; padding: 16px;
-  transition: border-color .2s, box-shadow .2s;
+  transition: border-color var(--mo-base), box-shadow var(--mo-base);
 }
 .card-title { display: inline-flex; align-items: center; gap: 8px; font-size: 18px; font-weight: 800; }
 .title-icon {
@@ -169,7 +178,7 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid 
 .row-link {
   width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 8px;
   padding: 10px 12px; margin: -4px 0; border-radius: 12px; font-size: 13px; color: var(--muted); text-align: right;
-  transition: background .15s, scale .16s cubic-bezier(.2, .8, .3, 1.25);
+  transition: background var(--mo-fast), scale var(--mo-fast) var(--ease-press);
 }
 .row-link:hover, .row-link:active { background: var(--surface-2); color: var(--text); }
 .row-arrow { font-size: 20px; line-height: 1; color: var(--faint); }
@@ -230,7 +239,7 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid 
   width: 72px; height: 72px; border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
   margin: 0 auto 12px; background: var(--course); color: var(--course-ink);
-  transition: transform .3s, scale .16s cubic-bezier(.2, .8, .3, 1.25);
+  transition: transform .3s, scale var(--mo-fast) var(--ease-press);
 }
 .tint-radio .play { background: var(--radio); color: var(--radio-ink); }
 .play:hover { transform: scale(1.04); }
@@ -415,7 +424,7 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid 
 .comments { margin-top: 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; overflow: hidden; }
 .c-toggle { width: 100%; display: flex; align-items: center; gap: 8px; padding: 14px 16px; font-weight: 700; font-size: 14px; text-align: right; }
 .c-count { background: var(--surface-2); border-radius: 999px; padding: 1px 9px; font-size: 12px; }
-.chev { margin-inline-start: auto; transition: transform .2s; color: var(--muted); }
+.chev { margin-inline-start: auto; transition: transform var(--mo-base) var(--ease-out); color: var(--muted); }
 .chev-open { transform: rotate(180deg); }
 .c-body { padding: 0 16px 16px; display: flex; flex-direction: column; gap: 12px; }
 .c-form { display: flex; flex-direction: column; gap: 8px; }
@@ -892,8 +901,8 @@ span.note-time { color: var(--note); font-weight: 700; }
   flex: 1; min-width: 0; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 8px 12px;
   border-radius: 12px; background: var(--sunken); border: 1px solid var(--line-2); text-align: right;
 }
-.sil-knob { position: relative; flex-shrink: 0; width: 36px; height: 20px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line-2); transition: background .2s; }
-.sil-knob::after { content: ''; position: absolute; top: 2px; inset-inline-start: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); transition: transform .2s, background .2s; }
+.sil-knob { position: relative; flex-shrink: 0; width: 36px; height: 20px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line-2); transition: background var(--mo-base); }
+.sil-knob::after { content: ''; position: absolute; top: 2px; inset-inline-start: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); transition: transform var(--mo-base) var(--ease-out), background var(--mo-base); }
 .sil-toggle.on .sil-knob { background: var(--course); border-color: transparent; }
 .sil-toggle.on .sil-knob::after { background: var(--course-ink); transform: translateX(-16px); }
 .sil-label { font-size: 13px; font-weight: 800; }
@@ -983,7 +992,7 @@ span.note-time { color: var(--note); font-weight: 700; }
 .c-text.clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
 .more-btn { font-size: 13px; font-weight: 700; color: var(--course); padding: 2px 0 4px; }
 /* نبضة القلب */
-.heart-btn.pop svg { animation: heart-pop .45s cubic-bezier(.2, .9, .3, 1.4); }
+.heart-btn.pop svg { animation: heart-pop var(--mo-pop) var(--ease-pop); }
 @keyframes heart-pop { 0% { transform: scale(1); } 35% { transform: scale(1.45); } 100% { transform: scale(1); } }
 @media (prefers-reduced-motion: reduce) { .heart-btn.pop svg { animation: none; } }
 /* هيكل التحميل */
@@ -1043,7 +1052,7 @@ span.note-time { color: var(--note); font-weight: 700; }
   border-top: 1px solid var(--line);
 }
 .nav-item { display: flex; flex-direction: column; align-items: center; gap: 3px; color: var(--faint); padding: 2px 0; -webkit-tap-highlight-color: transparent; }
-.nav-pill { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 58px; height: 32px; border-radius: 999px; transition: background .2s; }
+.nav-pill { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 58px; height: 32px; border-radius: 999px; transition: background var(--mo-base); }
 .nav-label { font-size: 11.5px; line-height: 1.2; }
 .nav-item.on { color: var(--course); }
 .nav-item.on .nav-pill { background: var(--course-soft); }
@@ -1134,28 +1143,28 @@ button:active:not(:disabled) { scale: var(--press, .95); }
 .lesson, .row-link, .cc-info, .card-toggle, .staff-sec-head, .mini-info, .tz-card, .c-item button.c-body { --press: .985; }
 .nav-item:active:not(:disabled) { scale: 1; }
 .nav-item:active .nav-pill { scale: .9; }
-.nav-pill { transition: background .2s, scale .16s cubic-bezier(.2, .8, .3, 1.25); }
+.nav-pill { transition: background var(--mo-base), scale var(--mo-fast) var(--ease-press); }
 /* أيقونة التبويب المختار تنطّ عند اختياره */
-.nav-item.on .nav-pill svg { animation: nav-pop .38s cubic-bezier(.2, .9, .3, 1.4); }
+.nav-item.on .nav-pill svg { animation: nav-pop var(--mo-pop) var(--ease-pop); }
 @keyframes nav-pop { 0% { scale: .7; } 60% { scale: 1.12; } 100% { scale: 1; } }
 /* الصفحة الجديدة تظهر بتلاشٍ قصير (بلا تحريك، حتى لا تتأثر العناصر الثابتة داخلها) */
-.page { animation: page-in .22s ease-out both; }
+.page { animation: page-in var(--mo-base) var(--ease-out) both; }
 @keyframes page-in { from { opacity: 0; } to { opacity: 1; } }
 /* النوافذ: الخلفية تتلاشى والنافذة تصعد بمرونة */
-.modal-back { animation: fade-in .18s ease-out both; }
-.modal { animation: modal-in .3s cubic-bezier(.2, .9, .3, 1.12) both; }
+.modal-back { animation: fade-in var(--mo-fast) var(--ease-out) both; }
+.modal { animation: modal-in var(--mo-slow) var(--ease-spring) both; }
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes modal-in { from { opacity: 0; translate: 0 18px; scale: .97; } to { opacity: 1; translate: 0 0; scale: 1; } }
-.info-pop { animation: pop-in .16s ease-out both; transform-origin: top center; }
+.info-pop { animation: pop-in var(--mo-fast) var(--ease-out) both; transform-origin: top center; }
 @keyframes pop-in { from { opacity: 0; scale: .95; } to { opacity: 1; scale: 1; } }
 /* المشغّل العائم يصعد عند ظهوره */
-.mini { animation: mini-in .3s cubic-bezier(.2, .9, .3, 1.15) both; }
+.mini { animation: mini-in var(--mo-slow) var(--ease-spring) both; }
 @keyframes mini-in { from { opacity: 0; translate: 0 16px; } to { opacity: 1; translate: 0 0; } }
 /* تبدّل أيقونة التشغيل والإيقاف */
-.ico-swap { display: inline-flex; animation: ico-in .22s cubic-bezier(.2, .9, .3, 1.3) both; }
+.ico-swap { display: inline-flex; animation: ico-in var(--mo-base) var(--ease-pop) both; }
 @keyframes ico-in { from { opacity: 0; scale: .5; rotate: -30deg; } to { opacity: 1; scale: 1; rotate: 0deg; } }
 /* دائرة شريط التشغيل تكبر تحت الإصبع أثناء السحب */
-.sb-thumb { transition: scale .15s ease-out; }
+.sb-thumb { transition: scale var(--mo-fast) var(--ease-out); }
 .seekbar:active .sb-thumb { scale: 1.35; }
 /* حلقة «طريقك» تمتلئ عند فتح الصفحة */
 .ph-fill { animation: ring-in 1s cubic-bezier(.3, .7, .2, 1) both; }
@@ -1164,6 +1173,58 @@ button:active:not(:disabled) { scale: var(--press, .95); }
 @media (prefers-reduced-motion: reduce) {
   button:active:not(:disabled), .nav-item:active .nav-pill, .seekbar:active .sb-thumb { scale: 1; }
   .page, .modal-back, .modal, .info-pop, .mini, .ico-swap, .nav-item.on .nav-pill svg, .ph-fill { animation: none; }
+}
+
+/* =====================
+   حركات النسخة 99: مؤشر التبويب المنزلق، النوافذ من الأسفل، توسّع المشغّل، زر التشغيل المتحوّل
+   (حركات القوائم والأقسام القابلة للطي والأرقام في app.js، وكلها تحترم «تقليل الحركة»)
+   ===================== */
+/* شريط التنقّل: خلفية التبويب المختار عنصر واحد ينزلق بين التبويبات */
+.nav-ind {
+  position: absolute; top: 8px; inset-inline-start: 6px; height: 32px;
+  width: calc((100% - 12px) / var(--n, 4)); pointer-events: none;
+  transform: translateX(calc(var(--i, 0) * -100%));
+  transition: transform var(--mo-slow) var(--ease-spring), opacity var(--mo-fast);
+}
+[dir="ltr"] .nav-ind { transform: translateX(calc(var(--i, 0) * 100%)); }
+.nav-ind::before { content: ''; position: absolute; inset: 0; width: 58px; margin: 0 auto; border-radius: 999px; background: var(--course-soft); }
+.nav-ind.off { opacity: 0; }
+.bottom-nav:has(.nav-ind) .nav-item.on .nav-pill { background: transparent; }
+.nav-item { transition: color var(--mo-base); }
+
+/* النوافذ على الجوال: تصعد من أسفل الشاشة، والقابلة للإغلاق تُسحب لأسفل لتُغلق */
+@media (max-width: 600px) {
+  .modal-back:not(.cg-max-back):not(:has(.congrats)) { align-items: flex-end; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); }
+  .modal-back:not(.cg-max-back):not(:has(.congrats)) > .modal { animation: sheet-in var(--mo-slow) var(--ease-out) both; }
+  .modal-back[data-swipe] > .modal::before {
+    content: ''; flex-shrink: 0; align-self: center; width: 38px; height: 4px; border-radius: 4px;
+    background: var(--line-2); margin: -8px 0 -4px;
+  }
+}
+@keyframes sheet-in { from { translate: 0 calc(100% + 24px); } to { translate: 0 0; } }
+
+/* المشغّل العائم يتوسّع إلى المشغّل الكامل (في المتصفحات التي تدعم انتقال العرض) */
+::view-transition-group(player) { animation-duration: var(--mo-slow); animation-timing-function: var(--ease-out); }
+::view-transition-old(player), ::view-transition-new(player) { height: 100%; object-fit: cover; overflow: clip; }
+::view-transition-old(player) { animation-duration: calc(var(--mo-slow) * .6); }
+::view-transition-group(root) { animation-duration: var(--mo-base); }
+/* البديل في المتصفحات الأخرى: المشغّل الكامل يكبر قليلًا عند فتحه من المشغّل العائم */
+.from-mini .page .panel-wrap > .panel:first-child { animation: panel-rise var(--mo-slow) var(--ease-spring) backwards; }
+@keyframes panel-rise { from { opacity: 0; translate: 0 40px; scale: .94; } }
+
+/* زر التشغيل: المثلث ينقسم إلى خطّين (والعكس) بدل تبديل الأيقونة */
+.pp { position: relative; display: inline-block; flex-shrink: 0; }
+.pp i { position: absolute; inset: 0; background: currentColor; transition: clip-path var(--mo-base) var(--ease-out); }
+.pp i:first-child { clip-path: polygon(29.17% 16.67%, 57.5% 34.1%, 57.5% 65.9%, 29.17% 83.33%); }
+.pp i:last-child { clip-path: polygon(56.25% 33.33%, 83.33% 50%, 83.33% 50%, 56.25% 66.67%); }
+.pp.on i:first-child { clip-path: polygon(25% 16.67%, 41.67% 16.67%, 41.67% 83.33%, 25% 83.33%); }
+.pp.on i:last-child { clip-path: polygon(58.33% 16.67%, 75% 16.67%, 75% 83.33%, 58.33% 83.33%); }
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --mo-fast: 1ms; --mo-base: 1ms; --mo-slow: 1ms; --mo-pop: 1ms; }
+  .nav-ind, .pp i, .nav-item { transition: none; }
+  .modal-back > .modal, .from-mini .page .panel-wrap > .panel:first-child { animation: none !important; }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
 }
 
 /* =====================
@@ -1187,8 +1248,8 @@ button:active:not(:disabled) { scale: var(--press, .95); }
 .tz-card {
   position: relative; overflow: hidden;
   background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px 10px;
-  transition: border-color .25s, box-shadow .25s;
-  animation: tz-in .35s cubic-bezier(.2, .8, .3, 1) both;
+  transition: border-color var(--mo-base), box-shadow var(--mo-base);
+  animation: tz-in var(--mo-slow) var(--ease-out) both;
 }
 @keyframes tz-in { from { opacity: 0; translate: 0 10px; } to { opacity: 1; translate: 0 0; } }
 .tz-card.open { border-color: var(--tz-line); box-shadow: 0 14px 34px -18px rgba(156, 211, 196, .45); }
@@ -1207,13 +1268,13 @@ button:active:not(:disabled) { scale: var(--press, .95); }
 .tz-pico {
   flex-shrink: 0; width: 30px; height: 30px; border-radius: 50%; margin-top: 1px;
   display: inline-flex; align-items: center; justify-content: center;
-  background: var(--tz-soft); color: var(--tz); transition: background .2s, color .2s;
+  background: var(--tz-soft); color: var(--tz); transition: background var(--mo-base), color var(--mo-base);
 }
 .tz-pico.on { background: var(--surface-2); color: var(--muted); }
 .tz-x { font-size: 20px; line-height: 1; font-weight: 500; }
 .tz-title { flex: 1; min-width: 0; font-size: 15px; font-weight: 700; line-height: 1.75; }
 .tz-card:not(.open) .tz-title { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.tz-body { margin-top: 10px; animation: tz-open .32s cubic-bezier(.2, .9, .3, 1.05) both; transform-origin: top; }
+.tz-body { margin-top: 10px; animation: tz-open var(--mo-slow) var(--ease-spring) both; transform-origin: top; }
 @keyframes tz-open { from { opacity: 0; translate: 0 -6px; scale: .98; } to { opacity: 1; translate: 0 0; scale: 1; } }
 
 /* يوتيوب: الفيديو داخل الكارت */
@@ -1234,7 +1295,7 @@ button:active:not(:disabled) { scale: var(--press, .95); }
 .tz-bar { position: relative; flex: 1; height: 28px; }
 .tz-bar-track { position: absolute; inset-inline: 0; top: 11px; height: 6px; border-radius: 999px; background: rgba(255, 255, 255, .1); overflow: hidden; }
 .tz-bar-track span { display: block; height: 100%; background: var(--tz); border-radius: 999px; }
-.tz-bar-thumb { position: absolute; top: 7px; width: 14px; height: 14px; margin-inline-start: -7px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, .5); pointer-events: none; transition: scale .15s; }
+.tz-bar-thumb { position: absolute; top: 7px; width: 14px; height: 14px; margin-inline-start: -7px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, .5); pointer-events: none; transition: scale var(--mo-fast); }
 .tz-bar:active .tz-bar-thumb { scale: 1.3; }
 .tz-bar input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; -webkit-appearance: none; appearance: none; }
 .tz-time { flex-shrink: 0; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -1245,7 +1306,7 @@ button:active:not(:disabled) { scale: var(--press, .95); }
 .tz-next {
   display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin-top: 10px;
   background: var(--tz-soft); border: 1px solid var(--tz-line); border-radius: 12px; padding: 8px 12px; font-size: 12px;
-  animation: modal-in .3s cubic-bezier(.2, .9, .3, 1.12) both;
+  animation: modal-in var(--mo-slow) var(--ease-spring) both;
 }
 .tz-next b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tz-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
@@ -1275,12 +1336,12 @@ button:active:not(:disabled) { scale: var(--press, .95); }
 }
 .tz-prefer { font-size: 12px; line-height: 1.7; color: var(--muted); margin-top: -4px; }
 .tz-yt-note { font-size: 12px; line-height: 1.7; color: var(--tz); }
-.tz-preview { display: flex; align-items: center; gap: 10px; animation: pop-in .2s ease-out both; }
+.tz-preview { display: flex; align-items: center; gap: 10px; animation: pop-in var(--mo-fast) var(--ease-out) both; }
 .tz-preview .name-input { flex: 1; min-width: 0; }
 .tz-sent { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 12px 0; text-align: center; font-weight: 700; }
 .tz-sent-ico {
   width: 56px; height: 56px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
-  background: var(--tz); color: var(--tz-ink); animation: sent-pop .45s cubic-bezier(.2, .9, .3, 1.5) both;
+  background: var(--tz); color: var(--tz-ink); animation: sent-pop var(--mo-pop) var(--ease-pop) both;
 }
 @keyframes sent-pop { from { scale: 0; } to { scale: 1; } }
 .tz-intro-p { font-size: 14px; line-height: 1.9; color: var(--text); }
@@ -1321,7 +1382,7 @@ button:active:not(:disabled) { scale: var(--press, .95); }
 .bal-sec-head b { font-size: 14px; }
 .bal-sec-meta { font-size: 12px; color: var(--faint); margin-inline-start: auto; white-space: nowrap; }
 .bal-sec-head .chev { margin-inline-start: 4px; }
-.bal-sec-body { padding: 0 12px 10px; animation: tz-open .28s cubic-bezier(.2, .9, .3, 1.05) both; transform-origin: top; }
+.bal-sec-body { padding: 0 12px 10px; animation: tz-open var(--mo-slow) var(--ease-spring) both; transform-origin: top; }
 .bal-rows { list-style: none; margin: 0; padding: 0; }
 .bal-row { border-top: 1px solid var(--line); }
 .bal-line, .bal-add { display: flex; align-items: center; gap: 8px; min-height: 46px; }
@@ -1341,7 +1402,7 @@ button:active:not(:disabled) { scale: var(--press, .95); }
 @keyframes pb-pulse-soft { 50% { box-shadow: inset 0 0 0 1.5px var(--sec-c); color: var(--sec-c); } }
 .bal-del { flex-shrink: 0; width: 28px; height: 28px; border-radius: 50%; color: var(--faint); display: none; align-items: center; justify-content: center; }
 .bal-line:focus-within .bal-del { display: inline-flex; }
-.bal-pick { display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; padding: 2px 0 10px 0; animation: pop-in .16s ease-out both; }
+.bal-pick { display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; padding: 2px 0 10px 0; animation: pop-in var(--mo-fast) var(--ease-out) both; }
 .bal-pick button { height: 34px; border-radius: 10px; font-weight: 800; font-size: 13px; background: var(--sunken); color: var(--muted); }
 .bal-pick button.on, .bal-pick button:active { background: var(--sec-c); color: #10201A; }
 .bal-add-btn { flex-shrink: 0; width: 34px; height: 34px; border-radius: 50%; background: var(--sec-c); color: #10201A; display: flex; align-items: center; justify-content: center; }
@@ -1373,7 +1434,7 @@ button:active:not(:disabled) { scale: var(--press, .95); }
 /* رسالة الكتابة تحت المشغّل */
 .bal-prompt {
   display: flex; align-items: center; gap: 8px; margin-top: 12px; padding: 8px; border-radius: 16px;
-  background: var(--course-soft); box-shadow: inset 0 0 0 1px var(--course-line); animation: modal-in .35s cubic-bezier(.2, .9, .3, 1.12) both;
+  background: var(--course-soft); box-shadow: inset 0 0 0 1px var(--course-line); animation: modal-in var(--mo-slow) var(--ease-spring) both;
 }
 .bal-prompt-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; text-align: start; }
 .bal-prompt-ico { flex-shrink: 0; width: 36px; height: 36px; border-radius: 12px; display: flex; align-items: center; justify-content: center; background: var(--course); color: var(--course-ink); }
@@ -1406,7 +1467,7 @@ button:active:not(:disabled) { scale: var(--press, .95); }
   box-shadow: 0 14px 34px -8px rgba(0, 0, 0, .85), 0 0 0 1px var(--tz-line);
   display: none; flex-direction: column; gap: 6px;
 }
-.tz-dock.show { display: flex; animation: mini-in .3s cubic-bezier(.2, .9, .3, 1.15) both; }
+.tz-dock.show { display: flex; animation: mini-in var(--mo-slow) var(--ease-spring) both; }
 .tz-dock.slim { padding: 4px; border-radius: 10px; }
 .app:not(:has(.bottom-nav)) .tz-dock { bottom: calc(18px + env(safe-area-inset-bottom)); }
 .tz-dock-row { display: flex; align-items: center; gap: 8px; padding-inline-start: 2px; }
