@@ -1926,6 +1926,8 @@ function CommentForm({ lid, parent, getTime, onDone, onCancel, compact, placehol
   const newPick = () => ({ id: LECTURE_BY_ID[lid] ? lid : LECTURES[0].id, time: '', bad: false });
   const [pick, setPick] = useState(null);
   const withTime = !!getTime && maxSecOf(lid) > 0;
+  // نوع «ما تعلّمتُه اليوم» متاح لتعليقات اللقاءات الرئيسية فقط، لا للردود ولا للمجتمع
+  const canLearn = !parent && lid !== GENERAL_ID;
 
   const joinText = (v, s) => ((v && !/\s$/.test(v) ? v + ' ' : v) + s + ' ').slice(0, COMMENT_MAX);
   const append = (s) => setText(v => joinText(v, s));
@@ -1951,9 +1953,9 @@ function CommentForm({ lid, parent, getTime, onDone, onCancel, compact, placehol
 
   return html`<form className=${'c-form' + (compact ? ' reply-form' : '')} onSubmit=${submit}>
     ${!compact && html`<div className="c-as">${t('commentAs')} <b>${staff.isStaff ? staff.name : authorName(account.nick, null, null)}</b></div>`}
-    ${lt && html`<span className="type-chip">${t('learnedTitle')}
+    ${canLearn && (lt ? html`<span className="type-chip">${t('learnedTitle')}
       <button type="button" className="type-chip-x" onClick=${() => setLt(false)} aria-label=${t('cancel')}>✕</button>
-    </span>`}
+    </span>` : html`<button type="button" className="type-chip type-chip-off" aria-pressed="false" onClick=${() => setLt(true)}>${t('learnedTitle')}</button>`)}
     <textarea value=${text} maxLength=${COMMENT_MAX} rows=${compact ? 2 : 3} className=${lt ? 'learn-ta' : ''}
       placeholder=${lt ? t('learnedPlaceholder') : placeholder || (compact ? t('replyPlaceholder', { name: authorName(parent.n, parent.a, parent.pf) }) : (withTime ? t('commentPlaceholder') : t('commentPlaceholderGeneral')))}
       autoFocus=${!!autoFocus}
@@ -2267,23 +2269,45 @@ function LectureTabs({ id, comments, getTime, onTime, online, learnReq }) {
   </section>`;
 }
 
-// أحدث التعليقات من كل اللقاءات (في صفحة الكورس)
-function RecentComments({ player }) {
+// كارت الكورس: دائرة صغيرة فيها النسبة
+function SumRing({ value }) {
+  const R = 24, C = 2 * Math.PI * R;
+  const v = Math.max(0, Math.min(100, value || 0));
+  return html`<span className="sum-ring">
+    <svg viewBox="0 0 54 54" aria-hidden="true">
+      <circle cx="27" cy="27" r=${R} className="sr-track" />
+      <circle cx="27" cy="27" r=${R} className="sr-fill" strokeDasharray=${C} strokeDashoffset=${C * (1 - v / 100)} />
+    </svg>
+    <b><${CountPct} value=${value} /></b>
+  </span>`;
+}
+
+// أحدث التعليقات من كل اللقاءات: أيقونة في أعلى صفحة الكورس عليها عدد الجديد، وتفتح لوحة
+// (اللوحة تُرسم خارج الشريط العلوي، لأن تأثير الضبابية فيه يحبس النوافذ الثابتة داخله)
+function RecentButton({ onOpen }) {
   useProgressVersion();
-  const [open, setOpen] = useState(false);
+  const list = useRecentFeed(10);
+  const unread = list === LOADING_LIST ? 0 : list.filter(c => isNewComment(c, c.l)).length;
+  return html`<button className="top-cmt" onClick=${onOpen}
+      aria-label=${t('recentComments') + (unread > 0 ? ' · ' + t('newCount', { n: unread }) : '')}>
+    <${Icon} name="chat" size=${18} />
+    ${unread > 0 && html`<i aria-hidden="true">${unread > 9 ? '9+' : unread}</i>`}
+  </button>`;
+}
+
+function RecentSheet({ player, onClose }) {
   const [limit, setLimit] = useState(10);
   const list = useRecentFeed(limit);
   const [newIds, setNewIds] = useState(null);
-  const unread = list.filter(c => isNewComment(c, c.l)).length;
 
   // عند الفتح: نحفظ الجديد لإبرازه، ثم نعلّمه كمقروء
   useEffect(() => {
-    if (!open || !list.length) return;
+    if (list === LOADING_LIST || !list.length) return;
     if (newIds == null) setNewIds(new Set(list.filter(c => isNewComment(c, c.l)).map(c => c.id)));
     const perLecture = {};
     list.forEach(c => { perLecture[c.l] = Math.max(perLecture[c.l] || 0, c.ts || 0); });
     Object.entries(perLecture).forEach(([l, ts]) => progress.markSeen(l, ts));
-  }, [open, list]);
+  }, [list]);
 
   const openComment = (c) => {
     pendingFocus = { lid: c.l, cid: c.c };
@@ -2295,16 +2319,12 @@ function RecentComments({ player }) {
     go('#/lecture/' + c.l);
   };
 
-  return html`<section className="comments">
-    <button className="c-toggle" onClick=${() => setOpen(o => !o)} aria-expanded=${open}>
-      <span>${t('recentComments')}</span>
-      ${!open && unread > 0 && html`<span className="c-new">${t('newCount', { n: unread })}</span>`}
-      <span className=${'chev' + (open ? ' chev-open' : '')} aria-hidden="true">⌄</span>
-    </button>
-    <${Collapse} open=${open}>${html`<div className="c-body">
+  return html`<div className="modal-back" data-swipe="1" onClick=${onClose}>
+    <div className="modal recent-sheet" role="dialog" aria-modal="true" aria-label=${t('recentComments')} onClick=${e => e.stopPropagation()}>
+      <h2>${t('recentComments')}</h2>
       ${list === LOADING_LIST ? html`<${Skeleton} />` : list.length === 0 && html`<p className="hint center-text">${t('noComments')}</p>`}
       <ul className="c-list">
-        ${list.map(c => {
+        ${list !== LOADING_LIST && list.map(c => {
           const isNew = newIds && newIds.has(c.id);
           return html`<li key=${c.id} className=${'c-item feed-item' + (isNew ? ' is-new' : '')} onClick=${() => openComment(c)}>
             <p className="feed-lecture">${LECTURE_BY_ID[c.l].title}</p>
@@ -2313,9 +2333,9 @@ function RecentComments({ player }) {
           </li>`;
         })}
       </ul>
-      ${list.length >= limit && html`<button className="small-btn feed-more" onClick=${() => setLimit(l => l + 10)}>${t('showMore')}</button>`}
-    </div>`}<//>
-  </section>`;
+      ${list !== LOADING_LIST && list.length >= limit && html`<button className="small-btn feed-more" onClick=${() => setLimit(l => l + 10)}>${t('showMore')}</button>`}
+    </div>
+  </div>`;
 }
 
 const STATUS_KEY = {
@@ -2764,6 +2784,7 @@ function CoursePage({ player, users }) {
   feed.forEach(c => { if (isNewComment(c, c.l)) newBy[c.l] = true; });
   const saved = offline.usage();
 
+  const [recentOpen, setRecentOpen] = useState(false);
   const continueNow = () => { playContinue(player, contId); go('#/lecture/' + contId); };
   const removeAll = () => { if (window.confirm(t('dlRemoveAllConfirm'))) offline.removeAll(); };
 
@@ -2794,7 +2815,7 @@ function CoursePage({ player, users }) {
           ${done && rp > 0 && html`<${HeardBar} id=${id} round />`}
         </span>
         ${(done || n > 0 || newBy[id] || notes.has(id) || isSaved || isPartial) && html`<span className="lesson-side">
-          ${done && html`<${LectureRing} id=${id} />`}
+          ${done && html`<${LectureRing} id=${id} size=${26} />`}
           ${isSaved && html`<span className="note-badge" aria-label=${t('dlDone')}><${Icon} name="saved" size=${14} /></span>`}
           ${isPartial && html`<span className="note-badge dl-partial-badge" aria-label=${t('dlPartialBadge')}><${Icon} name="download" size=${14} /></span>`}
           ${notes.has(id) && html`<span className="note-badge" aria-label=${t('lectureHasNotes')}><${Icon} name="note" size=${13} /></span>`}
@@ -2806,15 +2827,22 @@ function CoursePage({ player, users }) {
 
   return html`<div className="page course">
     <div className="topbar">
-      <span></span>
+      <${RecentButton} onOpen=${() => setRecentOpen(true)} />
       <div className="top-left">
         <${NameChip} />
         <${OnlineBadge} users=${users} />
       </div>
     </div>
 
-    <div className="panel summary tint-course">
-      <h1>${t('coursePageTitle')}
+    <div className="panel summary tint-course sum-compact">
+      <div className="sum-row">
+        <${SumRing} value=${lap ? lap.percent : sum.percent} />
+        <div className="sum-txt">
+          <h1>${t('coursePageTitle')}</h1>
+          <span className="sum-sub">${lap ? t('lapDoneOf', { lap: lapName(lap.n), done: lap.done, count: lap.count })
+            : t('doneOf', { done: sum.done, count: sum.count })}</span>
+        </div>
+        <button className="sum-ico" onClick=${() => go('#/report')} aria-label=${t('report')} title=${t('report')}><${Icon} name="chart" size=${17} /></button>
         <${InfoTip} label=${t('infoLabel')} text=${t('courseInfo')}>
           ${(saved.count > 0 || saved.partial > 0) && html`<span className="dl-pop dl-pop-extra">
             <span>${saved.count > 0 ? t('dlUsage', { n: saved.count, size: fmtSize(saved.bytes) }) : t('dlUsagePartialOnly', { n: saved.partial, size: fmtSize(saved.bytes) })}</span>
@@ -2822,22 +2850,16 @@ function CoursePage({ player, users }) {
             <button className="small-btn danger" onClick=${removeAll}>${t('dlRemoveAll')}</button>
           </span>`}
         <//>
-      </h1>
-      <div className="big-pct"><${CountPct} value=${lap ? lap.percent : sum.percent} /></div>
-      <${MiniBar} value=${lap ? lap.percent : sum.percent} />
-      <div className="summary-foot">
-        <span className="hint">${lap ? t('lapDoneOf', { lap: lapName(lap.n), done: lap.done, count: lap.count })
-          : t('doneOf', { done: sum.done, count: sum.count })}</span>
-        <button className="report-btn" onClick=${() => go('#/report')}><${Icon} name="chart" size=${15} />${t('report')}</button>
       </div>
       ${contId && html`<button className="cta" onClick=${continueNow}>
-        ${lap ? t('lapContinue', { lap: lapName(lap.n) }) : progress.hasAny() ? t('continueFrom') : t('startCourse')}
+        <${Icon} name="play" size=${14} />
+        <span>${lap ? t('lapContinue', { lap: lapName(lap.n) }) : progress.hasAny() ? t('continueFrom') : t('startCourse')}</span>
       </button>`}
     </div>
 
     ${!online && html`<p className="tab-hint warn">${t('offlineOnlySaved')}</p>`}
 
-    <${RecentComments} player=${player} />
+    ${recentOpen && html`<${RecentSheet} player=${player} onClose=${() => setRecentOpen(false)} />`}
 
     <ol className="lessons">
       <li className=${'core-group' + (coreDone === COURSE_HEAD.length ? ' core-complete' : '')}>
