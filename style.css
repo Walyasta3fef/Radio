@@ -936,11 +936,10 @@ span.note-time { color: var(--note); font-weight: 700; }
 .lvl-0 { --la: #D4EBC8; --lb: #86AD77; --lc: #EAF7E2; --ld: #6E9860; --ring: #A8C99B; --ink: #1C3018; }
 .lvl-1 { --la: #A6EBD5; --lb: #2FAE88; --lc: #D9F7EC; --ld: #1D8F6C; --ring: #5DCAA5; --ink: #04342C; }
 .lvl-2 { --la: #C2DCF7; --lb: #5A97DA; --lc: #E8F2FC; --ld: #3F7CC2; --ring: #85B7EB; --ink: #042C53; }
-.lvl-3 { --la: #D6D2F7; --lb: #8C83E0; --lc: #F1EFFD; --ld: #7068CC; --ring: #AFA9EC; --ink: #26215C; }
-.lvl-4 { --la: #F8CDBB; --lb: #E0754F; --lc: #FDEBE3; --ld: #C65F3B; --ring: #F0997B; --ink: #4A1B0C; }
-.lvl-5 { --la: #FFE58A; --lb: #F5B83D; --lc: #FFF3B8; --ld: #E0A126; --ring: #F5C94D; --ink: #4A3000; }
+/* القمة (3 مرات) ذهبية */
+.lvl-3 { --la: #FFE58A; --lb: #F5B83D; --lc: #FFF3B8; --ld: #E0A126; --ring: #F5C94D; --ink: #4A3000; }
 /* الذهبي وحده يلمع، وفي كل مكان، بتوقيت مختلف لكل شارة */
-.lvl-5::after {
+.lvl-3::after {
   content: ''; position: absolute; inset: 0; z-index: 1; pointer-events: none;
   background: linear-gradient(110deg, transparent 35%, rgba(255, 255, 255, .8) 50%, transparent 65%);
   transform: translateX(-130%); animation: lvl-shine 4s ease-in-out infinite; animation-delay: var(--sd, 0s);
@@ -1087,6 +1086,7 @@ span.note-time { color: var(--note); font-weight: 700; }
 .is-max .ph-badge { width: 96px; height: 96px; font-size: 38px; }
 .ph-title { font-size: 20px; margin: 14px 0 4px; }
 .ph-sub { font-size: 13px; color: var(--muted); margin: 0; }
+.ph-times { font-size: 12px; color: var(--muted); margin: 6px 0 0; }
 .path-list { list-style: none; margin: 18px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .path-step { position: relative; display: flex; align-items: flex-start; gap: 14px; padding: 12px 10px 14px; border: 1px solid transparent; border-radius: 16px; }
 .path-step:not(:last-child)::after {
@@ -1123,7 +1123,7 @@ span.note-time { color: var(--note); font-weight: 700; }
 .pc-text b { font-size: 15px; }
 .pc-text small { font-size: 12.5px; color: var(--muted); }
 @media (prefers-reduced-motion: reduce) {
-  .lvl-5::after, .max-rays, .path-step.next .pb-wrap::before, .confetti { animation: none; display: none; }
+  .lvl-3::after, .max-rays, .path-step.next .pb-wrap::before, .confetti { animation: none; display: none; }
 }
 
 /* =====================

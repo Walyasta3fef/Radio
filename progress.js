@@ -363,15 +363,19 @@ const progress = (() => {
   // عدد مرات إكمال اللقاء
   const rounds = (id) => (isDone(id) ? Math.max(1, state.lectures[id].k || 1) : 0);
 
-  // مرتبة المستمع: -1 لا شيء، 0 أكمل الأساسيات، 1 إلى 5 عدد مرات إكمال الكورس كله.
-  // المرتبة المكتسبة لا تنقص؛ واللقاء الجديد يدخل في حساب المرتبة التالية فقط
-  const MAX_LEVEL = 5;
+  // مرتبة المستمع: -1 لا شيء، 0 أكمل الأساسيات، 1 إلى 3 عدد مرات إكمال الكورس كله (3 أعلاها).
+  // المرتبة المكتسبة لا تنقص؛ واللقاء الجديد يدخل في حساب المرتبة التالية فقط.
+  // lvl المحفوظ يبقى كما كان (حتى 5)، فمن بلغ 4 أو 5 قبل تغيير القمة تبقى بياناته ويظهر في القمة
+  const MAX_LEVEL = 3;
+  const LVL_STORE_MAX = 5;
   function updateLevels() {
-    const all = Math.min(MAX_LEVEL, Math.min(...COURSE_ORDER.map(rounds)));
+    const all = Math.min(LVL_STORE_MAX, Math.min(...COURSE_ORDER.map(rounds)));
     if (all > (state.lvl || 0)) { state.lvl = all; touch(); }
     if (!state.core && COURSE_HEAD.every(isDone)) { state.core = 1; touch(); }
   }
-  const level = () => (state.lvl >= 1 ? state.lvl : state.core ? 0 : -1);
+  const level = () => (state.lvl >= 1 ? Math.min(MAX_LEVEL, state.lvl) : state.core ? 0 : -1);
+  // عدد مرات إكمال الكورس كله فعلًا (بلا حد أعلى)؛ ولا يقل عن المرتبة المحفوظة إذا أُضيف لقاء جديد
+  const courseTimes = () => Math.max(state.lvl || 0, COURSE_ORDER.length ? Math.min(...COURSE_ORDER.map(rounds)) : 0);
 
   // موضع إكمال الجولة الحالية للقاء مكتمل: موضع التوقف إن كان في جزء لم يُسمع في هذه الجولة،
   // وإلا أول جزء لم يُسمع فيها (الفجوات القصيرة تُعدّ مسموعة)، ومن البداية إن كانت الجولة جديدة
@@ -615,7 +619,7 @@ const progress = (() => {
 
   return {
     tzInfo, tzSave, tzWatched,
-    record, addTime, doneSkipped, rounds, level, roundPct, roundSegments, roundResume, lap, midListen, congratsSeen, setCongratsSeen, stats, nextUnheard, seenAt, markSeen, legacySeconds, setPosition, position, setFastPosition, fastPosition, percent, segments, isDone, summary, continueId, hasAny,
+    MAX_LEVEL, record, addTime, doneSkipped, rounds, level, courseTimes, roundPct, roundSegments, roundResume, lap, midListen, congratsSeen, setCongratsSeen, stats, nextUnheard, seenAt, markSeen, legacySeconds, setPosition, position, setFastPosition, fastPosition, percent, segments, isDone, summary, continueId, hasAny,
     merge, exportState, exportSummary, reset, subscribe, save,
     get rev() { return rev; },
   };

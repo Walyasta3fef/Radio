@@ -255,6 +255,14 @@ function useOnline() {
 // =====================
 // حذف السكتات: في اللقاءات التي رُفع لها ملف سكتات، ويُفتح في اللقاءات الأساسية بعد إكمالها بالسرعة العادية
 const silenceLocked = (id) => SILENCE_AFTER_DONE.includes(id) && !progress.isDone(id);
+// اختيار «حذف السكتات» يبقى على هذا الجهاز 24 ساعة من وقت تشغيله، ويُطبَّق في كل لقاء يُتاح فيه،
+// وإيقافه يلغيه فورًا. يُحفظ وقت الانتهاء فقط
+const SIL_PREF_KEY = 'skipSilUntil';
+const SIL_PREF_MS = 24 * 3600000;
+const silPref = {
+  on: () => (Number(storage.get(SIL_PREF_KEY)) || 0) > Date.now(),
+  set: (v) => storage.set(SIL_PREF_KEY, v ? String(Date.now() + SIL_PREF_MS) : '0'),
+};
 // بعد القفز فوق سكتة قد يرسل المتصفح إشارة انتظار قصيرة لا يُراد إظهارها،
 // فإن طال الانتظار عن ثانية ظهرت «جاري التحميل»
 const JUMP_QUIET_MS = 1500;
@@ -285,7 +293,8 @@ function usePlayer(volume) {
   const modeRef = useRef(null);
   const lectureRef = useRef(null);
   const variantRef = useRef('normal');
-  // «حذف السكتات»: القفز فوق مواضع الصمت في الملف الأصلي للّقاء. لا يُحفظ الاختيار: يعود عاديًا عند فتح الموقع أو تغيير اللقاء
+  // «حذف السكتات»: القفز فوق مواضع الصمت في الملف الأصلي للّقاء. الاختيار يبقى 24 ساعة (silPref)،
+  // ويُطبَّق عند فتح أي لقاء بالسرعة العادية ما دام «حذف السكتات» مفتوحًا فيه
   const [skipSil, setSkipSilState] = useState(false);
   const skipSilRef = useRef(false);
   const lastJumpRef = useRef(0);
@@ -293,7 +302,9 @@ function usePlayer(volume) {
   const [slowNet, setSlowNet] = useState(null);
   const slowShownRef = useRef(new Set());
   const stallRef = useRef({ at: 0, list: [], user: 0, timer: null });
-  const setSkipSil = useCallback((v) => { skipSilRef.current = !!v; setSkipSilState(!!v); }, []);
+  const applySkipSil = useCallback((v) => { skipSilRef.current = !!v; setSkipSilState(!!v); }, []);
+  // اختيار المستخدم: يُطبَّق الآن ويُحفظ على الجهاز
+  const setSkipSil = useCallback((v) => { silPref.set(!!v); applySkipSil(v); }, [applySkipSil]);
   const wantPlayRef = useRef(false);     // هل يريد المستخدم الاستماع الآن
   const loadedKeyRef = useRef(null);     // المحمّل حاليًا، مثل normal:L05 أو lecture:c01 أو flecture:c01 (النسخة السريعة)
   const statusRef = useRef('idle');
@@ -366,7 +377,10 @@ function usePlayer(volume) {
     modeRef.current = m;
     lectureRef.current = id;
     variantRef.current = v;
-    setSkipSil(false);
+    // يعود «حذف السكتات» إن كان المستخدم قد شغّله خلال آخر 24 ساعة، في اللقاءات التي فُتح فيها
+    const sil = m === 'lecture' && v === 'normal' && !!id && silPref.on() && !silenceLocked(id);
+    if (sil) silences.load(id);
+    applySkipSil(sil);
     setSlowNet(null);
     setShifted(false);
     setMode(m);
@@ -1236,7 +1250,7 @@ function CongratsModal() {
   useProgressVersion();
   const l = progress.level();
   if (l < 0 || l <= progress.congratsSeen()) return null;
-  const max = l >= 5;
+  const max = l >= LVL_MAX;
   const text = l === 0 ? t('congratsCoreText')
     : t(max ? 'congratsMaxText' : 'congratsLevelText', { times: timesText(l), n: l });
   return html`<div className=${'modal-back' + (max ? ' cg-max-back' : '')} role="presentation">
@@ -1440,7 +1454,7 @@ function MiniBar({ value }) {
 // شريط الأجزاء المسموعة في قائمة الكورس
 function HeardBar({ id, round }) {
   const segs = round ? progress.roundSegments(id) : progress.segments(id);
-  const style = round ? { '--lv': LVL_COLORS[Math.min(5, progress.rounds(id) + 1)] } : null;
+  const style = round ? { '--lv': LVL_COLORS[Math.min(LVL_MAX, progress.rounds(id) + 1)] } : null;
   return html`<div className=${'bar heard-bar' + (round ? ' heard-round' : '')} style=${style}>
     ${segs.map(([a, b], i) => html`<span key=${i} className="heard-seg"
       style=${{ insetInlineStart: a + '%', width: Math.max(0.6, b - a) + '%' }}></span>`)}
@@ -1456,7 +1470,7 @@ function SeekBar({ id, value, duration, marks, noteMarks, plain, onInput, onComm
   const segs = plain ? [] : round ? progress.roundSegments(id) : progress.segments(id);
   const pos = Math.min(100, (value / duration) * 100 || 0);
   return html`<div className=${'seekbar' + (round ? ' sb-in-round' : '')}
-      style=${round ? { '--lv': LVL_COLORS[Math.min(5, progress.rounds(id) + 1)] } : null}>
+      style=${round ? { '--lv': LVL_COLORS[Math.min(LVL_MAX, progress.rounds(id) + 1)] } : null}>
     <div className="sb-marks" aria-hidden="true">
       ${(marks || []).map((s, i) => html`<span key=${i} className="sb-mark"
         style=${{ insetInlineStart: Math.min(100, s / duration * 100) + '%' }}></span>`)}
@@ -1553,20 +1567,22 @@ function useStaffVersion() {
 // شارة المرتبة بجانب الاسم: ورقة خضراء لمن أكمل الأساسيات، ودائرة ذهبية برقم مرات إكمال الكورس كله،
 // وتمتلئ ذهبًا عند الخامسة. الضغط عليها يبيّن معناها
 // =====================
-const timesText = (n) => t(n === 1 ? 'timesOne' : n === 2 ? 'timesTwo' : 'timesMany', { n });
+// العدد مع «مرة»: مرة واحدة، مرتين، 3 إلى 10 مرات، 11 مرة فأكثر
+const timesText = (n) => t(n === 1 ? 'timesOne' : n === 2 ? 'timesTwo' : n <= 10 ? 'timesMany' : 'timesLots', { n });
 const badgeLabel = (l) => (l === 0 ? t('badgeCore') : t('badgeLevel', { times: timesText(l) }));
 function useBadgesVersion() {
   const [, setV] = useState(0);
   useEffect(() => badges.subscribe(() => setV(v => v + 1)), []);
 }
 // لكل مرتبة لون معدني خاص يزداد دفئًا كلما ارتفعت، وأعلاها ذهبي يلمع؛ وبلا مرتبة: أبيض
-// -1 بلا مرتبة، 0 الأساسيات، 1..5 عدد مرات إكمال الكورس
-const LVL_COLORS = ['#A8C99B', '#5DCAA5', '#85B7EB', '#AFA9EC', '#F0997B', '#F5C94D'];
-const lvlKey = (l) => (l == null || l < 0 ? 'x' : String(Math.min(5, l)));
+// -1 بلا مرتبة، 0 الأساسيات، 1..3 عدد مرات إكمال الكورس (3 هي القمة، ومن سجّل 4 أو 5 قبلها يظهر 3)
+const LVL_MAX = progress.MAX_LEVEL;
+const LVL_COLORS = ['#A8C99B', '#5DCAA5', '#85B7EB', '#F5C94D'];
+const lvlKey = (l) => (l == null || l < 0 ? 'x' : String(Math.min(LVL_MAX, l)));
 const lvlCls = (l) => 'lvl-badge lvl-' + lvlKey(l);
-const lvlFace = (l, size) => (l == null || l < 0 ? '' : l === 0 ? html`<${Icon} name="leaf" size=${size} />` : html`<bdi>${Math.min(5, l)}</bdi>`);
+const lvlFace = (l, size) => (l == null || l < 0 ? '' : l === 0 ? html`<${Icon} name="leaf" size=${size} />` : html`<bdi>${Math.min(LVL_MAX, l)}</bdi>`);
 function MaxFace() {
-  return html`<span className="max-face"><${Icon} name="crown" size=${14} /><bdi>5</bdi></span>`;
+  return html`<span className="max-face"><${Icon} name="crown" size=${14} /><bdi>${LVL_MAX}</bdi></span>`;
 }
 
 // =====================
@@ -1594,14 +1610,14 @@ function LectureRing({ id, size = 30 }) {
   const label = (k === 1 ? t('lectureDone') : t('doneTimesLabel', { times: timesText(k) }))
     + (rp > 0 ? ' · ' + t('roundOf', { lap: lapName(k + 1) }) + ' ' + rp + '%' : '');
   return html`<span className="lec-ring" role="img" aria-label=${label} title=${label}
-      style=${{ '--lv': LVL_COLORS[Math.min(5, k + 1)], width: size + 'px', height: size + 'px' }}>
+      style=${{ '--lv': LVL_COLORS[Math.min(LVL_MAX, k + 1)], width: size + 'px', height: size + 'px' }}>
     <svg viewBox="0 0 36 36" aria-hidden="true">
       <circle cx="18" cy="18" r=${R} className="lr-track" />
       ${rp > 0 && html`<circle cx="18" cy="18" r=${R} className="lr-fill" strokeDasharray=${C}
         strokeDashoffset=${C * (1 - rp / 100)} transform="rotate(-90 18 18)" />`}
     </svg>
     ${k === 1 ? html`<span className="lr-core lr-done"><${Icon} name="check" size=${Math.round(size * 0.4)} /></span>`
-      : html`<span className=${'lr-core lvl-badge lvl-' + Math.min(5, k)}><bdi>${k}</bdi></span>`}
+      : html`<span className=${'lr-core lvl-badge lvl-' + Math.min(LVL_MAX, k)}><bdi>${k}</bdi></span>`}
   </span>`;
 }
 function LevelBadge({ level }) {
@@ -1609,7 +1625,7 @@ function LevelBadge({ level }) {
   const sd = useMemo(() => ({ '--sd': (-Math.random() * 4).toFixed(2) + 's' }), []);
   if (level == null || level < 0) return null;
   return html`<${Popover} label=${badgeLabel(level)} wrapClass="lvl-wrap" btnClass=${lvlCls(level)}
-    btnProps=${level >= 5 ? { style: sd } : null} button=${lvlFace(level, 11)}>${badgeLabel(level)}<//>`;
+    btnProps=${level >= LVL_MAX ? { style: sd } : null} button=${lvlFace(level, 11)}>${badgeLabel(level)}<//>`;
 }
 
 // اسم صاحب التعليق: الاسم المميز بعلامة، أو «أخ ...»
@@ -1618,7 +1634,7 @@ function LevelBadge({ level }) {
 const authorName = (n, a, pf) => (a && staff.nameOf(a)) || t('nickName', { p: titles.get(n) || pf || t('nickPrefix'), n });
 function CommentAuthor({ c, toMe }) {
   const special = c.a && staff.nameOf(c.a);
-  const gold = !special && typeof c.b === 'number' && c.b >= 5;
+  const gold = !special && typeof c.b === 'number' && c.b >= LVL_MAX;
   return html`<b className=${special ? 'staff-name' : gold ? 'name-gold' : ''}>
     ${special ? html`<span className="staff-check" aria-hidden="true"><${Icon} name="check" size=${11} /></span>` : ''}${authorName(c.n, c.a, c.pf)}
     ${!special && typeof c.b === 'number' && html`<${LevelBadge} level=${c.b} />`}
@@ -2127,11 +2143,11 @@ function LiveBadge({ behind, onGoLive, short }) {
 // «طريقك»: المراتب كلها على خط واحد، المكتسبة مضيئة، والتالية بتقدّمها وما بقي لها، وما بعدها باهت
 // =====================
 const lecturesLeft = (n) => t(n === 1 ? 'leftOne' : n === 2 ? 'leftTwo' : n <= 10 ? 'leftFew' : 'leftMany', { n });
-// حالة الطريق: المراتب الست، والتالية منها، ونسبة التقدّم إليها
+// حالة الطريق: المراتب (الأساسيات ثم 1 إلى القمة)، والتالية منها، ونسبة التقدّم إليها
 function pathInfo() {
   const level = progress.level();
   const total = COURSE_ORDER.length;
-  const steps = [0, 1, 2, 3, 4, 5].map(l => {
+  const steps = Array.from({ length: LVL_MAX + 1 }, (_, l) => l).map(l => {
     const done = l === 0 ? COURSE_HEAD.filter(id => progress.isDone(id)).length
       : COURSE_ORDER.filter(id => progress.rounds(id) >= l).length;
     const count = l === 0 ? COURSE_HEAD.length : total;
@@ -2140,7 +2156,7 @@ function pathInfo() {
   const next = steps.find(s => !s.got) || null;
   const pct = next ? next.done / next.count : 1;
   const left = next ? next.count - next.done : 0;
-  return { level, steps, next, pct, left };
+  return { level, steps, next, pct, left, times: progress.courseTimes() };
 }
 const stepTitle = (l) => (l === 0 ? t('pathCoreTitle') : t('pathLevelTitle', { times: timesText(l) }));
 const cheerOf = (p) => (!p.next ? t('pathDoneTitle') : p.next.done === 0 ? t('pathCheerStart')
@@ -2150,9 +2166,9 @@ function PathHero({ p }) {
   if (!p.next) {
     return html`<div className="path-hero is-max">
       <div className="ph-medal"><span className="max-rays" aria-hidden="true"></span>
-        <span className=${lvlCls(5) + ' ph-badge'}><${MaxFace} /></span></div>
+        <span className=${lvlCls(LVL_MAX) + ' ph-badge'}><${MaxFace} /></span></div>
       <h1 className="ph-title gold-text">${t('pathDoneTitle')}</h1>
-      <p className="ph-sub">${t('pathDoneText')}</p>
+      <p className="ph-sub">${t('courseTimesLine', { times: timesText(p.times) })}</p>
     </div>`;
   }
   const R = 44, C = 2 * Math.PI * R;
@@ -2167,6 +2183,7 @@ function PathHero({ p }) {
     </div>
     <h1 className="ph-title">${cheerOf(p)}</h1>
     <p className="ph-sub">${t('pathLeftTo', { left: lecturesLeft(p.left), name: stepTitle(p.next.l) })}</p>
+    ${p.times >= 1 && html`<p className="ph-times">${t('courseTimesLine', { times: timesText(p.times) })}</p>`}
   </div>`;
 }
 
@@ -2180,7 +2197,7 @@ function PathPage() {
       ${p.steps.map((s, i) => {
         const state = s.got ? 'got' : s === p.next ? 'next' : 'later';
         const close = state === 'next' && s.count - s.done <= 3;
-        const style = { '--lv': LVL_COLORS[s.l], '--lv2': LVL_COLORS[Math.min(5, s.l + 1)] };
+        const style = { '--lv': LVL_COLORS[s.l], '--lv2': LVL_COLORS[Math.min(LVL_MAX, s.l + 1)] };
         return html`<li key=${s.l} className=${'path-step ' + state + (s.got && p.steps[i + 1] && p.steps[i + 1].got ? ' link-got' : '')} style=${style}>
           <span className="pb-wrap">
             <span className=${lvlCls(s.l) + ' path-badge'}>${lvlFace(s.l, 16)}</span>
@@ -2195,7 +2212,7 @@ function PathPage() {
               ${close && html`<small className="path-close">${t('pathOnly', { left: lecturesLeft(s.count - s.done) })}</small>`}
               <span className="path-bar" aria-hidden="true"><span style=${{ width: (s.done / s.count * 100) + '%' }}></span></span>
             <//>`}
-            ${state === 'later' && html`<small>${s.l === 0 ? t('pathCoreDesc') : s.l >= 5 ? t('pathMaxDesc') : t('pathLevelDesc', { times: timesText(s.l) })}</small>`}
+            ${state === 'later' && html`<small>${s.l === 0 ? t('pathCoreDesc') : s.l >= LVL_MAX ? t('pathMaxDesc', { times: timesText(LVL_MAX) }) : t('pathLevelDesc', { times: timesText(s.l) })}</small>`}
           </div>
         </li>`;
       })}
@@ -2207,7 +2224,7 @@ function PathPage() {
 function PathCard() {
   useProgressVersion();
   const p = pathInfo();
-  return html`<button className="card path-card" style=${{ '--lv': LVL_COLORS[p.next ? p.next.l : 5] }} onClick=${() => go('#/path')}>
+  return html`<button className="card path-card" style=${{ '--lv': LVL_COLORS[p.next ? p.next.l : LVL_MAX] }} onClick=${() => go('#/path')}>
     <span className=${lvlCls(p.level) + ' pc-badge'}>${lvlFace(p.level, 16)}</span>
     <span className="pc-text">
       <b>${t('pathTitle')}</b>
@@ -2549,7 +2566,7 @@ function CoursePage({ player, users }) {
           <span className="lesson-title">${LECTURE_BY_ID[id].title}</span>
           <span className="lesson-meta">
             ${fmtTime(LECTURE_BY_ID[id].normal)}
-            ${done ? (rp > 0 ? html`<span className="meta-round" style=${{ '--lv': LVL_COLORS[Math.min(5, k + 1)] }}> · ${lapName(k + 1)} <${Pct} value=${rp + '%'} /></span>`
+            ${done ? (rp > 0 ? html`<span className="meta-round" style=${{ '--lv': LVL_COLORS[Math.min(LVL_MAX, k + 1)] }}> · ${lapName(k + 1)} <${Pct} value=${rp + '%'} /></span>`
               : k >= 2 ? html`<span> · ${t('doneTimesLabel', { times: timesText(k) })}</span>` : '')
               : pct ? html`<span> · ${t('heardLabel')} <${Pct} value=${pct + '%'} /></span>` : ''}
             ${playing ? html`<span> · ${t('playingHere')}</span>` : ''}
@@ -3249,7 +3266,7 @@ function LecturePage({ id, variant, player }) {
             ${t('resumeFrom')} <bdi dir="ltr">${fmtTime(resumeAt)}</bdi>
           </button>` : !fast && (done || heard > 0) && (done && rp > 0
             // في جولة جديدة: الحلقة الصغيرة واسم الجولة ونسبتها
-            ? html`<span className="times-heard times-round" style=${{ '--lv': LVL_COLORS[Math.min(5, k + 1)] }}>
+            ? html`<span className="times-heard times-round" style=${{ '--lv': LVL_COLORS[Math.min(LVL_MAX, k + 1)] }}>
                 <${LectureRing} id=${id} size=${20} /> ${lapName(k + 1)} · <${Pct} value=${rp + '%'} />
               </span>`
             : done ? html`<span className="times-heard heard-done">
@@ -3887,14 +3904,16 @@ function StaffOnline({ users }) {
 
 // عدد المستمعين في كل مرتبة، من /badges المقروءة للجميع
 function StaffBadges() {
-  const by = { core: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+  const levels = Array.from({ length: LVL_MAX }, (_, i) => i + 1);
+  const by = { core: 0 };
+  levels.forEach(l => { by[l] = 0; });
   Object.keys(badges.all()).forEach(n => {
     const l = badges.levelOf(n);
     if (l === 0) by.core++; else if (l >= 1) by[l]++;
   });
   return html`<div className="rep-grid">
     <div><b>${by.core}</b><small>${t('badgeCore')}</small></div>
-    ${[1, 2, 3, 4, 5].map(l => html`<div key=${l}><b>${by[l]}</b><small>${t('staffBadgeLevel', { n: l })}</small></div>`)}
+    ${levels.map(l => html`<div key=${l}><b>${by[l]}</b><small>${t('staffBadgeLevel', { n: l })}</small></div>`)}
   </div>`;
 }
 
