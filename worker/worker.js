@@ -21,6 +21,10 @@ const PICK = 2;              // الجمل المختارة من كل دقيقة
 const AI_BATCH = 20;         // نصوص في كل طلب للنموذج
 const HOUR_LIMIT = 100;      // حماية خفية من البرامج الآلية: بحث في الساعة من الجهاز الواحد
 const ADMIN_FAILS = 10;      // محاولات كلمة مرور خاطئة في الساعة
+const LOG_DAYS = 90;         // سجل أسئلة البحث: يُمسح ما مضى عليه أكثر من 90 يومًا
+const LOG_LIST_MAX = 500;    // أقصى عدد يُعرض في صفحة المديرين
+const FB_PROJECT = 'walyast3fef';
+const FB_DB = 'https://walyast3fef-default-rtdb.europe-west1.firebasedatabase.app';
 const FMT = 5;               // رقم طريقة بناء الفهرس: تغييره يجعل صفحة البناء تعيد بناء كل اللقاءات
 const MIN_WORDS = 25;        // الدقيقة التي فيها أقل من هذا من كلام الكوتش لا تدخل الفهرس
 const CTX_WORDS = 30;        // كلمات من الدقيقة السابقة واللاحقة تُضاف للمعنى
@@ -38,7 +42,7 @@ const mem = { meta: null, vec: null, at: 0, texts: new Map(), hits: new Map() };
 
 function cors(req) {
   const o = req.headers.get('Origin') || '';
-  const h = { 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Vary': 'Origin' };
+  const h = { 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Vary': 'Origin' };
   if (ORIGINS.includes(o)) h['Access-Control-Allow-Origin'] = o;
   return h;
 }
@@ -234,7 +238,7 @@ async function lectureTexts(env, lec) {
   return t;
 }
 
-async function handleSearch(req, env) {
+async function handleSearch(req, env, ctx) {
   const url = new URL(req.url);
   const q = (url.searchParams.get('q') || '').trim().slice(0, 200);
   if (q.replace(/\s/g, '').length < 2) return json(req, { error: 'short' }, 400);
@@ -285,7 +289,9 @@ async function handleSearch(req, env) {
   catch (e) { order = null; why = 'error: ' + String((e && e.message) || e).slice(0, 160); }
   const top = (order || cands.map((_, i) => i)).slice(0, TOP).map(i => cands[i]);
   const results = top.map(c => ({ l: c.l, m: c.m, s: Math.round(c.s * 1000) / 1000, q: c.q, t: c.t }));
-  return json(req, { r: results, rr: !!order, rrw: why });
+  const lg = env.LOG ? randomId() : null;
+  if (lg) waitLater(ctx, logSearch(env, lg, q, results, !!order));
+  return json(req, { r: results, rr: !!order, rrw: why, lg });
 }
 
 // النموذج يرجع أرقام المرشحين الأنسب للسؤال بالترتيب؛ يُكمَّل الباقي بترتيب المتجهات
@@ -411,12 +417,94 @@ async function handleAdmin(req, env, path) {
   return json(req, { error: 'not-found' }, 404);
 }
 
+// =====================
+// سجل أسئلة البحث لتطوير البحث: النص بعد حذف الأرقام والبريد والروابط، والنتائج، وهل فُتحت نتيجة، والتاريخ (يوم فقط).
+// لا يُحفظ أي شيء يعرّف الشخص: لا حساب ولا جهاز ولا عنوان IP ولا وقت. يُمسح بعد 90 يومًا.
+// قاعدة البيانات D1 مربوطة باسم LOG؛ إن لم تكن موجودة يعمل البحث كالمعتاد دون سجل
+// =====================
+const randomId = () => { const a = new Uint8Array(12); crypto.getRandomValues(a); return [...a].map(x => x.toString(16).padStart(2, '0')).join(''); };
+const today = () => new Date().toISOString().slice(0, 10);
+function waitLater(ctx, p) { const q = p.catch(() => {}); if (ctx && ctx.waitUntil) ctx.waitUntil(q); }
+function cleanLogText(q) {
+  return String(q || '')
+    .replace(/https?:\/\/\S+|www\.\S+/gi, '…')
+    .replace(/\S+@\S+/g, '…')
+    .replace(/[0-9٠-٩۰-۹][0-9٠-٩۰-۹\s+\-()]*/g, ' # ')
+    .replace(/\s+/g, ' ').trim().slice(0, 200);
+}
+async function logTable(env) {
+  if (mem.logReady) return;
+  await env.LOG.prepare('CREATE TABLE IF NOT EXISTS searches (id TEXT PRIMARY KEY, d TEXT NOT NULL, q TEXT NOT NULL, res TEXT, rr INTEGER, opened INTEGER DEFAULT 0)').run();
+  await env.LOG.prepare('CREATE INDEX IF NOT EXISTS searches_d ON searches (d)').run();
+  mem.logReady = true;
+}
+async function logPurge(env) {
+  await env.LOG.prepare("DELETE FROM searches WHERE d < date('now', ?)").bind('-' + LOG_DAYS + ' days').run();
+}
+async function logSearch(env, id, q, results, rr) {
+  await logTable(env);
+  const res = JSON.stringify(results.map(r => [r.l, r.m]));
+  await env.LOG.prepare('INSERT INTO searches (id, d, q, res, rr) VALUES (?, ?, ?, ?, ?)').bind(id, today(), cleanLogText(q), res, rr ? 1 : 0).run();
+  if (Math.random() < 0.05) await logPurge(env);
+}
+async function handleLogOpen(req, env) {
+  const body = await readBody(req);
+  const id = String(body.id || '');
+  if (!env.LOG || !/^[0-9a-f]{24}$/.test(id)) return json(req, { ok: false });
+  await logTable(env);
+  await env.LOG.prepare('UPDATE searches SET opened = 1 WHERE id = ?').bind(id).run();
+  return json(req, { ok: true });
+}
+
+// قراءة السجل لمالك الموقع فقط: يُتحقق من رمز دخول Firebase نفسه، ثم من أن صاحبه «المالك» في قائمة staff
+const b64url = (s) => { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; return Uint8Array.from(atob(s), c => c.charCodeAt(0)); };
+async function googleKeys() {
+  if (mem.jwk && Date.now() - mem.jwk.t < 3600000) return mem.jwk.keys;
+  const r = await fetch('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com');
+  if (!r.ok) throw new Error('keys');
+  const keys = (await r.json()).keys || [];
+  mem.jwk = { t: Date.now(), keys };
+  return keys;
+}
+async function verifyFirebaseToken(token) {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 3) return null;
+  const head = JSON.parse(new TextDecoder().decode(b64url(parts[0])));
+  const body = JSON.parse(new TextDecoder().decode(b64url(parts[1])));
+  const now = Math.floor(Date.now() / 1000);
+  if (head.alg !== 'RS256' || body.aud !== FB_PROJECT || body.iss !== 'https://securetoken.google.com/' + FB_PROJECT) return null;
+  if (!body.sub || body.exp < now || body.iat > now + 300) return null;
+  const jwk = (await googleKeys()).find(k => k.kid === head.kid);
+  if (!jwk) return null;
+  const key = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+  const ok = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64url(parts[2]), new TextEncoder().encode(parts[0] + '.' + parts[1]));
+  return ok ? body.sub : null;
+}
+async function handleLogList(req, env) {
+  const ip = req.headers.get('CF-Connecting-IP') || 'x';
+  if (tooMany('l:' + ip, 60)) return json(req, { error: 'busy' }, 429);
+  const token = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+  const uid = await verifyFirebaseToken(token).catch(() => null);
+  if (!uid) return json(req, { error: 'auth' }, 401);
+  const r = await fetch(FB_DB + '/staff/' + encodeURIComponent(uid) + '.json?auth=' + encodeURIComponent(token));
+  const me = r.ok ? await r.json() : null;
+  if (!me || me.owner !== true) return json(req, { error: 'auth' }, 403);
+  if (!env.LOG) return json(req, { rows: [], nolog: true });
+  await logTable(env);
+  await logPurge(env);
+  const out = await env.LOG.prepare('SELECT d, q, res, rr, opened FROM searches ORDER BY d DESC, rowid DESC LIMIT ?').bind(LOG_LIST_MAX).all();
+  const rows = (out.results || []).map(x => { let res = []; try { res = JSON.parse(x.res || '[]'); } catch (e) {} return { d: x.d, q: x.q, res, rr: !!x.rr, o: !!x.opened }; });
+  return json(req, { rows });
+}
+
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(req) });
     const path = new URL(req.url).pathname;
     try {
-      if (req.method === 'GET' && path === '/search') return await handleSearch(req, env);
+      if (req.method === 'GET' && path === '/search') return await handleSearch(req, env, ctx);
+      if (req.method === 'POST' && path === '/log/open') return await handleLogOpen(req, env);
+      if (req.method === 'POST' && path === '/log/list') return await handleLogList(req, env);
       if (req.method === 'POST' && path.startsWith('/admin/')) return await handleAdmin(req, env, path);
       return json(req, { error: 'not-found' }, 404);
     } catch (e) {

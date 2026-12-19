@@ -6,5 +6,8 @@
   "ai": { "binding": "AI" },
   "kv_namespaces": [
     { "binding": "INDEX", "id": "840cb86e993a4af8adc490a47a005c14" }
+  ],
+  "d1_databases": [
+    { "binding": "LOG" }
   ]
 }
