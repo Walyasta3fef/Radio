@@ -1722,3 +1722,11 @@ button:active:not(:disabled) { scale: var(--press, .95); }
 .sem-next { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 999px; color: var(--course); }
 .sem-next:active { background: rgba(255,255,255,.06); }
 .sem-card.now { border-color: var(--course); box-shadow: 0 0 0 1px var(--course) inset; }
+/* إحصاءات البحث اليومية */
+.slog-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; font-size: 13px; font-weight: 800; margin: 4px 0 10px; }
+.slog-chart-title { font-size: 12px; color: var(--muted); margin: 0 0 4px; }
+.slog-chart { width: 100%; height: auto; display: block; margin-bottom: 10px; direction: ltr; }
+.slog-chart .slog-bar { fill: var(--course); opacity: .85; }
+.slog-chart .slog-bar.cap { fill: var(--warn); opacity: 1; }
+.slog-chart .capline { stroke: var(--warn); stroke-width: .8; stroke-dasharray: 3 2; }
+.slog-chart .base { stroke: var(--line-2); stroke-width: .6; }

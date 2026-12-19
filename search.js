@@ -320,7 +320,8 @@ const semantic = {
     const token = await user.getIdToken();
     const r = await fetch(SEM_BASE + '/log/list', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: '{}', cache: 'no-store' });
     if (!r.ok) throw new Error('list ' + r.status);
-    return (await r.json()).rows || [];
+    const j = await r.json();
+    return { rows: j.rows || [], daily: j.daily || [], today: j.today || '', cap: j.cap || 300 };
   },
 };
 

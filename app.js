@@ -4753,16 +4753,69 @@ function useFeedbackCount(enabled) {
   return enabled ? n : 0;
 }
 
-// أسئلة البحث (آخر 90 يومًا) بلا أي بيانات تعرّف أصحابها: للمالك فقط، تُحمّل عند فتح القسم
+// أسئلة البحث (آخر 90 يومًا) بلا أي بيانات تعرّف أصحابها: للمالك فقط، تُحمّل عند فتح القسم.
+// الإحصاءات والرسم من السجل نفسه. اليوم في السجل بتوقيت UTC، أي يبدأ الساعة 3 فجرًا بتوقيت السعودية، مثل حد الترتيب الذكي
+const SLOG_DAYS = 90;
+function slogDays(daily, today) {
+  const by = new Map(daily.map(x => [x.d, x]));
+  const end = new Date(today + 'T00:00:00Z');
+  const first = daily.length ? new Date(daily[0].d + 'T00:00:00Z') : end;
+  const out = [];
+  for (let i = SLOG_DAYS - 1; i >= 0; i--) {
+    const dt = new Date(end.getTime() - i * 86400000);
+    if (dt < first) continue;
+    const d = dt.toISOString().slice(0, 10);
+    const x = by.get(d);
+    out.push({ d, n: x ? x.n : 0, r: x ? x.r : 0 });
+  }
+  return out;
+}
+const slogMedian = (arr) => {
+  if (!arr.length) return 0;
+  const s = arr.slice().sort((a, b) => a - b), m = s.length >> 1;
+  return s.length % 2 ? s[m] : Math.round((s[m - 1] + s[m]) / 2);
+};
+const slogDate = (d) => new Date(d + 'T12:00:00Z').toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'long', timeZone: 'UTC' });
+function SearchLogChart({ days, cap }) {
+  const W = 300, H = 90;
+  const max = days.reduce((m, x) => Math.max(m, x.n), 0);
+  // خط الحد يظهر حين تقترب الأيام منه، وإلا تضيع الأعمدة الصغيرة تحته
+  const showCap = max >= cap / 2;
+  const top = Math.max(showCap ? cap * 1.1 : 0, max * 1.1, 5);
+  const bw = W / SLOG_DAYS;
+  const x0 = W - days.length * bw;
+  return html`<svg className="slog-chart" viewBox=${'0 0 ' + W + ' ' + (H + 2)} role="img" aria-label=${t('searchStatChart')}>
+    ${days.map((x, i) => {
+      const h = x.n ? Math.max(1.5, (x.n / top) * H) : 0;
+      return html`<rect key=${x.d} x=${x0 + i * bw + 0.4} y=${H - h} width=${Math.max(0.6, bw - 0.8)} height=${h} rx="0.6"
+        className=${x.r >= cap ? 'slog-bar cap' : 'slog-bar'}><title>${slogDate(x.d)}: ${x.n}</title></rect>`;
+    })}
+    ${showCap && html`<line x1="0" x2=${W} y1=${H - (cap / top) * H} y2=${H - (cap / top) * H} className="capline" />`}
+    <line x1="0" x2=${W} y1=${H + 0.5} y2=${H + 0.5} className="base" />
+  </svg>`;
+}
 function SearchLogAdmin() {
-  const [rows, setRows] = useState(null);
+  const [data, setData] = useState(null);
   const [err, setErr] = useState(false);
-  const load = () => { setErr(false); setRows(null); semantic.list().then(setRows, () => setErr(true)); };
+  const load = () => { setErr(false); setData(null); semantic.list().then(setData, () => setErr(true)); };
   useEffect(load, []);
   if (err) return html`<p className="form-error">${t('syncFailed')} <button className="link-btn" onClick=${load}>${t('retry')}</button></p>`;
-  if (!rows) return html`<p className="srch-state"><span className="spinner small"></span></p>`;
+  if (!data) return html`<p className="srch-state"><span className="spinner small"></span></p>`;
+  const rows = data.rows;
   if (!rows.length) return html`<p className="acc-line">${t('searchLogEmpty')}</p>`;
+  const days = slogDays(data.daily, data.today);
+  const todayN = (days.find(x => x.d === data.today) || { n: 0 }).n;
+  const best = days.reduce((m, x) => (x.n > m.n ? x : m), { n: 0, d: data.today });
+  const capDays = days.filter(x => x.r >= data.cap).length;
   return html`<div className="slog">
+    <div className="slog-stats">
+      <span>${t('searchStatToday', { n: todayN })}</span>
+      <span>${t('searchStatMax', { n: best.n, d: slogDate(best.d) })}</span>
+      <span>${t('searchStatMedian', { n: slogMedian(days.map(x => x.n)) })}</span>
+      <span>${t('searchStatCapDays', { n: capDays })}</span>
+    </div>
+    <p className="slog-chart-title">${t('searchStatChart')}</p>
+    <${SearchLogChart} days=${days} cap=${data.cap} />
     <p className="acc-line hint">${t('searchLog90')} · ${rows.length}</p>
     <ul className="slog-list">
       ${rows.map((r, i) => html`<li key=${i}>
