@@ -24,6 +24,8 @@ const ADMIN_FAILS = 10;      // محاولات كلمة مرور خاطئة في
 const CLIP_MIN = 2;          // «استمع للكل»: طول المقطع بالدقائق، من دقيقتين
 const CLIP_MAX = 5;          // إلى خمس دقائق
 const CLIP_KEEP = 0.88;      // يمتد المقطع ما دامت الدقيقة التالية قريبة من السؤال بنسبة لا تقل عن هذا من قرب دقيقة البداية
+const RERANK_DAY_MAX = 300;  // الترتيب الذكي يستهلك أغلب الرصيد المجاني: يتوقف بعد هذا العدد في اليوم (بتوقيت UTC)،
+                             // فيبقى الرصيد لموديل المعنى ويستمر البحث بالمعنى بالترتيب العادي
 const LOG_DAYS = 90;         // سجل أسئلة البحث: يُمسح ما مضى عليه أكثر من 90 يومًا
 const LOG_LIST_MAX = 500;    // أقصى عدد يُعرض في صفحة المديرين
 const FB_PROJECT = 'walyast3fef';
@@ -291,8 +293,12 @@ async function handleSearch(req, env, ctx) {
 
   // إعادة الترتيب بنموذج لغوي يقرأ السؤال والمرشحين؛ وإن تعذّر (أو نفدت الحصة المجانية) يبقى ترتيب المتجهات
   let order = null, why = 'few';
-  try { const rk = await rerank(env, q, cands); order = rk.order; why = rk.why; }
-  catch (e) { order = null; why = 'error: ' + String((e && e.message) || e).slice(0, 160); }
+  if (await rerankCapped(env)) why = 'cap';
+  else {
+    try { const rk = await rerank(env, q, cands); order = rk.order; why = rk.why; }
+    catch (e) { order = null; why = 'error: ' + String((e && e.message) || e).slice(0, 160); }
+    if (order) mem.rrDay.n++;
+  }
   const top = (order || cands.map((_, i) => i)).slice(0, TOP).map(i => cands[i]);
   // نهاية المقطع: دقيقتان على الأقل، ويمتد حتى خمس ما دامت الدقائق التالية في الموضوع نفسه (قريبة من السؤال)
   const clipEnd = (c) => {
@@ -438,6 +444,21 @@ async function handleAdmin(req, env, path) {
 // لا يُحفظ أي شيء يعرّف الشخص: لا حساب ولا جهاز ولا عنوان IP ولا وقت. يُمسح بعد 90 يومًا.
 // قاعدة البيانات D1 مربوطة باسم LOG؛ إن لم تكن موجودة يعمل البحث كالمعتاد دون سجل
 // =====================
+// عدد مرات الترتيب الذكي اليوم: من سجل الأسئلة نفسه (rr = 1)، ويُحدَّث من القاعدة كل 30 ثانية ويزيد في الذاكرة بينهما
+async function rerankCapped(env) {
+  const d = today(), now = Date.now();
+  if (!mem.rrDay || mem.rrDay.d !== d) mem.rrDay = { d, n: 0, at: 0 };
+  // قرب الحد يُقرأ العدد من القاعدة في كل بحث، فلا يتجاوزه أكثر من بحثين أو ثلاثة
+  if (env.LOG && (now - mem.rrDay.at > 30000 || mem.rrDay.n >= RERANK_DAY_MAX - 30)) {
+    try {
+      await logTable(env);
+      const r = await env.LOG.prepare('SELECT COUNT(*) AS n FROM searches WHERE d = ? AND rr = 1').bind(d).all();
+      const n = Number(((r.results || [])[0] || {}).n) || 0;
+      mem.rrDay.n = Math.max(mem.rrDay.n, n); mem.rrDay.at = now;
+    } catch (e) {}
+  }
+  return mem.rrDay.n >= RERANK_DAY_MAX;
+}
 const randomId = () => { const a = new Uint8Array(12); crypto.getRandomValues(a); return [...a].map(x => x.toString(16).padStart(2, '0')).join(''); };
 const today = () => new Date().toISOString().slice(0, 10);
 function waitLater(ctx, p) { const q = p.catch(() => {}); if (ctx && ctx.waitUntil) ctx.waitUntil(q); }
@@ -509,8 +530,10 @@ async function handleLogList(req, env) {
   await logTable(env);
   await logPurge(env);
   const out = await env.LOG.prepare('SELECT d, q, res, rr, opened FROM searches ORDER BY d DESC, rowid DESC LIMIT ?').bind(LOG_LIST_MAX).all();
+  const days = await env.LOG.prepare('SELECT d, COUNT(*) AS n, SUM(rr) AS r FROM searches GROUP BY d ORDER BY d').all();
+  const daily = (days.results || []).map(x => ({ d: x.d, n: Number(x.n) || 0, r: Number(x.r) || 0 }));
   const rows = (out.results || []).map(x => { let res = []; try { res = JSON.parse(x.res || '[]'); } catch (e) {} return { d: x.d, q: x.q, res, rr: !!x.rr, o: !!x.opened }; });
-  return json(req, { rows });
+  return json(req, { rows, daily, today: today(), cap: RERANK_DAY_MAX });
 }
 
 export default {
