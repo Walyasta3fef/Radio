@@ -21,7 +21,7 @@ const PICK = 2;              // الجمل المختارة من كل دقيقة
 const AI_BATCH = 20;         // نصوص في كل طلب للنموذج
 const HOUR_LIMIT = 100;      // حماية خفية من البرامج الآلية: بحث في الساعة من الجهاز الواحد
 const ADMIN_FAILS = 10;      // محاولات كلمة مرور خاطئة في الساعة
-const FMT = 4;               // رقم طريقة بناء الفهرس: تغييره يجعل صفحة البناء تعيد بناء كل اللقاءات
+const FMT = 5;               // رقم طريقة بناء الفهرس: تغييره يجعل صفحة البناء تعيد بناء كل اللقاءات
 const MIN_WORDS = 25;        // الدقيقة التي فيها أقل من هذا من كلام الكوتش لا تدخل الفهرس
 const CTX_WORDS = 30;        // كلمات من الدقيقة السابقة واللاحقة تُضاف للمعنى
 // سطر المعنى يدل على دقيقة بلا محتوى (انتظار، صمت، كلام تقني...)، فلا تدخل الفهرس إلا إن كان فيها كلام كثير
@@ -29,7 +29,8 @@ const FILLER_RE = /^(?:صمت|كلام تقني|تحية|استراحة|اختب
 const FILLER_MAX = 80;
 const POOL = 20;              // المرشحون من البحث بالمتجهات قبل إعادة الترتيب
 const RERANK_MODEL = '@cf/google/gemma-4-26b-a4b-it';
-const RERANK_WORDS = 60;     // كلمات من كلام الكوتش لكل مرشح يقرؤها نموذج الترتيب
+const RERANK_WORDS = 60;     // حد أقصى لكلمات الجملتين المعروضتين على نموذج الترتيب
+const RERANK_SEED = 7;       // رقم ثابت يجعل إجابة النموذج تتكرر أكثر للسؤال نفسه     // كلمات من كلام الكوتش لكل مرشح يقرؤها نموذج الترتيب
 const PART_WEIGHT = 0.93;    // دقيقة أغلبها مشاركات: تنزل قليلًا في الترتيب
 const ADMIN_WEIGHT = 0.8;    // دقيقة سطر معناها كلام إداري فقط (ختام، أذان، كلام تقني): تنزل كثيرًا ولا تُحذف
 
@@ -152,24 +153,40 @@ function isAdminTopic(p) {
     .filter(x => x && !ADMIN_STOP.has(x) && !/^[وف]?(?:ال)?(?:لقاء|اللقاء)$/.test(x));
   return rest.length <= 2;
 }
-const PART_TOPIC_RE = /^(?:مشاركة|مشاركات|مشارك|إجابة المشارك|إجابات|سؤال المشارك|قراءة)/;
+// «تمام يا مصطفى» وأمثالها في أول الجملة المعروضة أو آخرها: تُحذف من المقطع فقط، ويبقى الباقي جزءًا حرفيًا من كلام الدقيقة
+const VOC = '(?:تمام|ماشي|أوكي|اوكي|بالظبط|بالضبط|جميل|طيب|حلو|عاش|ايوه|أيوه)\\s+يا\\s+[^\\s،,.؟?!]+';
+const VOC_END_RE = new RegExp('[\\s،,]*' + VOC + '[\\s،,.؟?!]*$');
+const VOC_START_RE = new RegExp('^' + VOC + '[\\s،,.]*');
+const VOC_MID_RE = new RegExp('[\\s،,]+' + VOC + '[\\s،,.]*');
+function cleanQuote(x) {
+  let s = String(x || '').trim();
+  for (let k = 0; k < 2; k++) s = s.replace(VOC_END_RE, '').replace(VOC_START_RE, '').trim();
+  // في وسط الجملة: يبقى الجزء الأطول إن كان أربع كلمات فأكثر
+  const parts = s.split(VOC_MID_RE).map(x => x.trim()).filter(Boolean);
+  if (parts.length > 1) {
+    const long = parts.slice().sort((a, b) => wordCount(b) - wordCount(a))[0];
+    if (wordCount(long) >= 4) s = long;
+  }
+  return s;
+}
+const PART_TOPIC_RE = /^(?:مشاركة|مشاركات|مشارك|إجابة المشارك|إجابات|سؤال المشارك|قراءة|حصيلة المشاركين|حصيلة الحضور|ما استفاده الحاضرون|ما استفاده المشاركون|المشاركون يذكرون)/;
 const wordCount = (s) => (s.match(/\S+/g) || []).length;
 const headWords = (s, n) => (s.match(/\S+/g) || []).slice(0, n).join(' ');
 const tailWords = (s, n) => (s.match(/\S+/g) || []).slice(-n).join(' ');
 
 // متجهات النموذج لعدة نصوص، مع دعم شكلي الرد المعروفين
 async function embed(env, texts) {
-  const out = [];
-  for (let i = 0; i < texts.length; i += AI_BATCH) {
-    const part = texts.slice(i, i + AI_BATCH);
+  const parts = [];
+  for (let i = 0; i < texts.length; i += AI_BATCH) parts.push(texts.slice(i, i + AI_BATCH));
+  const done = await Promise.all(parts.map(async (part) => {
     const r = await env.AI.run(MODEL, { text: part });
     let vecs = null;
     if (r && Array.isArray(r.data)) vecs = r.data;
     else if (r && Array.isArray(r.response) && r.response.length && r.response[0].embedding) vecs = r.response.map(x => x.embedding);
     if (!vecs || vecs.length !== part.length) throw new Error('unexpected model reply: ' + JSON.stringify(r).slice(0, 200));
-    vecs.forEach(v => out.push(normalize(v)));
-  }
-  return out;
+    return vecs.map(normalize);
+  }));
+  return done.flat();
 }
 function normalize(v) {
   let s = 0;
@@ -247,26 +264,27 @@ async function handleSearch(req, env) {
     const [lec, min] = meta.ids[b.r];
     const lt = await lectureTexts(env, lec);
     const text = lt.t[min] || '';
-    let ps = coachPieces(text);
-    if (!ps.length) ps = pieces(text);
+    let ps = coachPieces(text).map(cleanQuote).filter(x => wordCount(x) >= 3);
+    if (!ps.length) ps = pieces(text).map(cleanQuote).filter(Boolean);
     cands.push({ l: lec, m: min, s: b.s, t: text, p: lt.p[min] || '', ps });
   }
+
+  // من كل مرشح: أقرب جملتين لمعنى النص، بترتيبهما في الكلام. يقرؤهما نموذج الترتيب ويظهران في النتيجة
+  const all = [];
+  cands.forEach(c => { c.from = all.length; c.ps.forEach(p => all.push(p)); });
+  const pv = all.length ? await embed(env, all) : [];
+  cands.forEach(c => {
+    const scored = c.ps.map((p, i) => ({ i, s: dot(qv, pv[c.from + i]) }));
+    const pick = scored.sort((a, b) => b.s - a.s).slice(0, PICK).map(x => x.i).sort((a, b) => a - b);
+    c.q = pick.map(i => c.ps[i]);
+  });
 
   // إعادة الترتيب بنموذج لغوي يقرأ السؤال والمرشحين؛ وإن تعذّر (أو نفدت الحصة المجانية) يبقى ترتيب المتجهات
   let order = null, why = 'few';
   try { const rk = await rerank(env, q, cands); order = rk.order; why = rk.why; }
   catch (e) { order = null; why = 'error: ' + String((e && e.message) || e).slice(0, 160); }
   const top = (order || cands.map((_, i) => i)).slice(0, TOP).map(i => cands[i]);
-
-  // من كل دقيقة: أقرب جملتين لمعنى النص، بترتيبهما في الكلام
-  const all = [];
-  top.forEach(c => { c.from = all.length; c.ps.forEach(p => all.push(p)); });
-  const pv = all.length ? await embed(env, all) : [];
-  const results = top.map(c => {
-    const scored = c.ps.map((p, i) => ({ i, s: dot(qv, pv[c.from + i]) }));
-    const pick = scored.sort((a, b) => b.s - a.s).slice(0, PICK).map(x => x.i).sort((a, b) => a - b);
-    return { l: c.l, m: c.m, s: Math.round(c.s * 1000) / 1000, q: pick.map(i => c.ps[i]), t: c.t };
-  });
+  const results = top.map(c => ({ l: c.l, m: c.m, s: Math.round(c.s * 1000) / 1000, q: c.q, t: c.t }));
   return json(req, { r: results, rr: !!order, rrw: why });
 }
 
@@ -274,14 +292,14 @@ async function handleSearch(req, env) {
 // يعيد { order, why }: order ترتيب المرشحين أو null، وwhy سبب قصير يظهر في صفحة الاختبار
 async function rerank(env, q, cands) {
   if (cands.length <= 1) return { order: null, why: 'few' };
-  const list = cands.map((c, i) => `[${i + 1}] ${c.p ? 'الموضوع: ' + c.p + '\n' : ''}الكلام: ${headWords(c.ps.join(' '), RERANK_WORDS)}`).join('\n\n');
+  const list = cands.map((c, i) => `[${i + 1}] ${c.p ? 'الموضوع: ' + c.p + '\n' : ''}من كلامه: ${headWords((c.q || []).join(' … '), RERANK_WORDS)}`).join('\n\n');
   const sys = 'أنت تساعد في البحث داخل لقاءات مدرب يساعد الشباب على التعافي من إدمان الإباحية. سيكتب الزائر جملة بالعامية عمّا يشغله، وأمامك مقاطع مرقمة من كلام المدرب. '
-    + 'اختر المقاطع التي يرد فيها المدرب على حالة الزائر أو يناقش فكرته نفسها مباشرة، ورتّبها من الأنسب إلى الأقل. '
+    + 'رتّب المقاطع من الأنسب إلى الأقل. ضع أولًا المقطع الذي يذكر فيه المدرب فكرة الزائر نفسها أو ما يشبهها في المعنى ثم يرد عليها، ثم المقاطع التي تناقش الموضوع نفسه مباشرة. '
     + 'تجاهل ما هو ختام أو شكر أو ترحيب أو استراحة أو كلام تقني أو قراءة لرسائل الحضور دون رد عليها، وما يذكر الكلمات نفسها دون معناها. '
     + `أجب بأرقام فقط مفصولة بفواصل، ${TOP} أرقام على الأكثر، دون أي كلام آخر.`;
   const r = await env.AI.run(RERANK_MODEL, {
     messages: [{ role: 'system', content: sys }, { role: 'user', content: `جملة الزائر: «${q}»\n\nالمقاطع:\n${list}\n\nالأرقام:` }],
-    max_completion_tokens: 200, temperature: 0,
+    max_completion_tokens: 200, temperature: 0, seed: RERANK_SEED,
     chat_template_kwargs: { enable_thinking: false },
   });
   let txt = '', fin = '';
