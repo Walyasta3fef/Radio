@@ -62,14 +62,16 @@ async function build() {
     const data = await (await fetch('semantic-data.json', { cache: 'no-cache' })).json();
     const ids = Object.keys(data.lectures);
     const st = await post('/admin/status', { pass });
+    // بصمة كل لقاء: محتواه مع رقم طريقة البناء في الخادم، فتغيير أيٍّ منهما يعيد بناءه
+    const key = (id) => data.lectures[id].h + '|' + (st.fmt || 1);
     const total = ids.reduce((n, id) => n + data.lectures[id].m.length, 0);
-    let done = ids.filter(id => st.done[id] === data.lectures[id].h).reduce((n, id) => n + data.lectures[id].m.length, 0);
-    const todo = ids.filter(id => st.done[id] !== data.lectures[id].h);
+    let done = ids.filter(id => st.done[id] === key(id)).reduce((n, id) => n + data.lectures[id].m.length, 0);
+    const todo = ids.filter(id => st.done[id] !== key(id));
     const show = () => { bar(done, total); say(T.progress.replace('{done}', done).replace('{total}', total)); };
     show();
     for (const id of todo) {
       const L = data.lectures[id];
-      await post('/admin/lecture', { pass, lec: id, h: L.h, mins: L.m });
+      await post('/admin/lecture', { pass, lec: id, h: key(id), mins: L.m });
       done += L.m.length;
       show();
     }

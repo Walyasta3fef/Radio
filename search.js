@@ -11,7 +11,7 @@ const SEARCH_RECENT_MAX = 8;
 const SEARCH_LEAD = 6;   // يبدأ التشغيل قبل الموضع المقدَّر للكلمة بهذه الثواني
 const SEARCH_ANY_MAX = 30;   // أقصى عدد للنتائج في البحث بأي كلمة من الجملة
 // كلمات شائعة لا يُبحث بها وحدها (بعد توحيد الكتابة)
-const SR_STOP = new Set(('انا انت انتي احنا انتو هو هي هم ده دي دا دول كده كدا خلاص لازم طالما عايز عاوز عايزه مش ما في من علي الي اللي او يعني بس كان كانت ليه ازاي ايه طيب لو لما مع عن ان الا اني انه انها وانا لكن بعد قبل كل حاجه حد اقدر ممكن تمام اوكي هل اي هذا هذه ذلك التي الذي').split(' '));
+const SR_STOP = new Set(('انا انت انتي احنا انتو هو هي هم ده دي دا دول كده كدا خلاص لازم طالما عايز عاوز عايزه مش ما في من علي الي اللي او يعني بس كان كانت ليه ازاي ايه طيب لو لما مع عن ان الا اني انه انها وانا لكن بعد قبل كل حاجه حد اقدر ممكن تمام اوكي هل اي هذا هذه ذلك التي الذي الان دلوقتي دلوقت برضه برضو بقي اوي جدا كمان عشان علشان يا بتاع بتاعي ازيك').split(' '));
 
 // توحيد الكتابة: بلا تشكيل ولا تطويل، والهمزات والتاء المربوطة والألف المقصورة بصورة واحدة،
 // وكل ما ليس حرفًا أو رقمًا مسافة. يعيد النص الموحّد ومقابل كل حرف فيه في النص الأصلي
@@ -59,6 +59,23 @@ function srFuzzyForm(tok, w) {
     for (let s = 0; s + len <= w.length; s++) { const f = w.slice(s, s + len); if (srOneEdit(tok, f)) return f; }
   }
   return null;
+}
+
+// مطابقة الكلمة كاملة: تُقبل قبلها «و ف ب ك ل» و«ال/لل»، وبعدها ضمائر ونهايات شائعة،
+// فكلمة «الان» لا تطابق «الانسحاب»، و«اتفرج» تطابق «واتفرجت»
+const SR_SUF = '(?:ه|ها|هم|ك|كم|ي|ني|نا|ت|تي|تو|وا|و|ون|ات|يه)?';
+const srBase = (tok) => (tok.length > 4 && tok.startsWith('ال') ? tok.slice(2) : tok);
+const srEsc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function srWordRe(tok) { return new RegExp('^(?:[وفبكل])?(?:ال|لل)?' + srEsc(srBase(tok)) + SR_SUF + '$'); }
+// كلمات الدقيقة الموحّدة ومواضعها، تُحسب مرة واحدة
+function srWords(row) {
+  if (row.w) return row.w;
+  const out = [];
+  const re = /\S+/g;
+  let m;
+  while ((m = re.exec(row.n))) out.push([m.index, m.index + m[0].length, m[0]]);
+  row.w = out;
+  return out;
 }
 
 const search = (() => {
@@ -144,13 +161,25 @@ const search = (() => {
     if (!docs || qn.replace(/ /g, '').length < 2) return null;
     const order = Object.keys(docs).sort((a, b) => courseIndex(a) - courseIndex(b));
 
-    const exactRanges = (row) => {
+    const toks = qn.split(' ');
+    // العبارة كلمات كاملة متتالية
+    const phraseRanges = (row, match) => {
       const out = [];
-      let at = row.n.indexOf(qn);
-      while (at >= 0) { out.push([at, at + qn.length]); at = row.n.indexOf(qn, at + qn.length); }
+      const words = srWords(row);
+      for (let i = 0; i + toks.length <= words.length; i++) {
+        let ok = true;
+        for (let k = 0; k < toks.length && ok; k++) ok = match(k, words[i + k][2]);
+        if (ok) { out.push([words[i][0], words[i + toks.length - 1][1]]); i += toks.length - 1; }
+      }
       return out;
     };
-    const toks = qn.split(' ');
+    const exactRes = toks.map(srWordRe);
+    const exactCache = toks.map(() => new Map());
+    const exactRanges = (row) => phraseRanges(row, (k, w) => {
+      let hit = exactCache[k].get(w);
+      if (hit == null) { hit = exactRes[k].test(w); exactCache[k].set(w, hit); }
+      return hit;
+    });
     // لكل كلمة في البحث: الصيغ القريبة منها (حرف واحد) الموجودة فعلًا في اللقاءات، وتُبقى الشائعة منها فقط
     // فكلمة «الصداغ» تصير «الصداع» ولا تجرّ معها «الصياغة» النادرة
     let forms = null;
@@ -161,25 +190,12 @@ const search = (() => {
       return [...freq.entries()].filter(([, n]) => n >= top / 2).map(([f]) => f);
     });
     const cache = toks.map(() => new Map());
-    const fuzzyRanges = (row) => {
-      const out = [];
-      const words = [];
-      const re = /\S+/g;
-      let m;
-      while ((m = re.exec(row.n))) words.push([m.index, m.index + m[0].length, m[0]]);
-      for (let i = 0; i + toks.length <= words.length; i++) {
-        let ok = true;
-        for (let k = 0; k < toks.length && ok; k++) {
-          const w = words[i + k][2];
-          let hit = cache[k].get(w);
-          if (hit == null) { hit = forms[k].some(f => w.includes(f)); cache[k].set(w, hit); }
-          ok = hit;
-        }
-        if (ok) { out.push([words[i][0], words[i + toks.length - 1][1]]); i += toks.length - 1; }
-      }
-      return out;
-    };
-
+    let formRes = null;
+    const fuzzyRanges = (row) => phraseRanges(row, (k, w) => {
+      let hit = cache[k].get(w);
+      if (hit == null) { hit = formRes[k].some(re => re.test(w)); cache[k].set(w, hit); }
+      return hit;
+    });
     const collect = (finder) => {
       const groups = [];
       let places = 0;
@@ -199,7 +215,7 @@ const search = (() => {
     let fuzzy = false;
     if (!res.places && toks.some(tk => tk.length >= 4)) {
       forms = pickForms();
-      if (forms.every(f => f.length)) { res = collect(fuzzyRanges); fuzzy = res.places > 0; }
+      if (forms.every(f => f.length)) { formRes = forms.map(fs => fs.map(srWordRe)); res = collect(fuzzyRanges); fuzzy = res.places > 0; }
     }
     // جملة كاملة لا توجد كما هي: تُرتَّب الدقائق حسب عدد كلماتها الموجودة فيها
     if (!res.places && toks.length > 1) res = anyWord(order, toks);
@@ -209,23 +225,24 @@ const search = (() => {
   // البحث بأي كلمة من الجملة: تُهمَل الكلمات الشائعة القصيرة، وتُرتَّب الدقائق حسب عدد الكلمات المختلفة
   // الموجودة فيها ثم عدد مرات ورودها، ويُكتفى بأفضلها
   function anyWord(order, toks) {
-    const words = [...new Set(toks.filter(tk => tk.length >= 3 && !SR_STOP.has(tk)))];
+    const words = [...new Set(toks.filter(tk => tk.length >= 2 && !SR_STOP.has(tk)))];
     if (!words.length) return { groups: [], places: 0 };
+    const res = words.map(srWordRe);
+    const cache = new Map();
     const need = Math.min(2, words.length);
     const found = [];
     order.forEach(lid => {
       docs[lid].forEach((row, minute) => {
         if (!row.n) return;
-        let kinds = 0, count = 0;
+        const kinds = new Set();
         const ranges = [];
-        words.forEach(w => {
-          let at = row.n.indexOf(w), hit = false;
-          while (at >= 0) { hit = true; count++; ranges.push([at, at + w.length]); at = row.n.indexOf(w, at + w.length); }
-          if (hit) kinds++;
+        srWords(row).forEach(([a, b, w]) => {
+          let k = cache.get(w);
+          if (k == null) { k = res.findIndex(re => re.test(w)); cache.set(w, k); }
+          if (k >= 0) { kinds.add(k); ranges.push([a, b]); }
         });
-        if (kinds < need) return;
-        ranges.sort((a, b) => a[0] - b[0]);
-        found.push({ lid, minute, score: kinds * 1000 + count, ranges, row });
+        if (kinds.size < need) return;
+        found.push({ lid, minute, score: kinds.size * 1000 + ranges.length, ranges, row });
       });
     });
     found.sort((a, b) => b.score - a.score);

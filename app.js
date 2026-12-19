@@ -2787,7 +2787,7 @@ function OfflineControl({ id, variant }) {
 // =====================
 // sq: آخر نص أُرسل للبحث، sem: نتائج البحث بالمعنى له، note: سبب عرض نتائج الكلمات بدل المعنى (offline | fail)
 // full: الدقائق المفتوحة كاملة، focus: فتح الصفحة من شريط البحث فتظهر لوحة المفاتيح
-const searchUi = { q: '', open: {}, active: null, sq: '', sem: null, note: null, full: {}, focus: false };
+const searchUi = { q: '', open: {}, active: null, sq: '', sem: null, note: null, full: {}, focus: false, kwOpen: false };
 const SEARCH_SHOWN = 2;    // نتائج كل لقاء الظاهرة قبل «عرض المزيد»
 
 const placesText = (n) => t(n === 1 ? 'searchPlacesOne' : n === 2 ? 'searchPlacesTwo' : n <= 10 ? 'searchPlacesFew' : 'searchPlacesMany', { n });
@@ -2843,6 +2843,7 @@ function SearchPage({ player }) {
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(searchUi.open);
   const [full, setFull] = useState(searchUi.full);
+  const [kwOpen, setKwOpen] = useState(searchUi.kwOpen);
   const inputRef = useRef(null);
   const reqRef = useRef(0);
   const st = search.state;
@@ -2864,6 +2865,9 @@ function SearchPage({ player }) {
   const kwQuery = online ? (note ? sq : '') : dq;
   const res = useMemo(() => (st === 'ready' && kwQuery ? search.run(kwQuery) : null), [kwQuery, st]);
   useEffect(() => { if (kwQuery !== searchUi.dq) { searchUi.dq = kwQuery; searchUi.open = {}; setOpen({}); } }, [kwQuery]);
+  // تحت نتائج المعنى: نتائج الكلمات نفسها لنفس النص، مطويّة
+  const semOn = online && !note && !!sem && sem.q === sq;
+  const extra = useMemo(() => (semOn && st === 'ready' ? search.run(sq) : null), [semOn, sq, st]);
 
   const remember = (patch) => Object.assign(searchUi, patch);
   const run = (text) => {
@@ -2871,7 +2875,7 @@ function SearchPage({ player }) {
     if (srNormalize(text).replace(/ /g, '').length < 2) return;
     search.addRecent(text);
     const id = ++reqRef.current;
-    setSq(text); setFull({}); remember({ sq: text, full: {} });
+    setSq(text); setFull({}); setKwOpen(false); remember({ sq: text, full: {}, kwOpen: false });
     if (navigator.onLine === false) { setSem(null); setNote('offline'); remember({ sem: null, note: 'offline' }); return; }
     setBusy(true);
     semantic.query(text)
@@ -2897,9 +2901,9 @@ function SearchPage({ player }) {
   const clear = () => { setQ(''); setDq(''); if (inputRef.current) inputRef.current.focus(); };
   const expand = (lid) => { const o = Object.assign({}, open, { [lid]: true }); searchUi.open = o; setOpen(o); };
   const toggleFull = (key) => { const f = Object.assign({}, full, { [key]: !full[key] }); searchUi.full = f; setFull(f); };
-  const openHit = (group, hit) => {
-    search.addRecent(kwQuery);
-    searchUi.active = { q: kwQuery.trim(), lid: group.lid, hits: group.hits, i: group.hits.indexOf(hit) };
+  const openHit = (group, hit, hq) => {
+    search.addRecent(hq);
+    searchUi.active = { q: hq.trim(), lid: group.lid, hits: group.hits, i: group.hits.indexOf(hit) };
     playAtSec(player, group.lid, hit.sec);
     go('#/lecture/' + group.lid);
   };
@@ -2930,22 +2934,22 @@ function SearchPage({ player }) {
   </div>`;
 
   // نتائج الكلمات (بلا إنترنت أو عند تعذّر البحث بالمعنى)
-  const keywordBody = () => {
+  const keywordBody = (res, hq, nested) => {
     if (st !== 'ready') {
       return st === 'loading' || st === 'idle'
         ? html`<p className="srch-state"><span className="spinner small"></span>${!search.everReady && html`<span>${t('searchLoading')}</span>`}</p>`
         : html`<p className="srch-state">${t('searchNeedNet')}</p>`;
     }
     if (!res) return null;
-    if (!res.places) return html`<p className="srch-state">${t('searchNone', { q: kwQuery.trim() })}</p>`;
+    if (!res.places) return html`<p className="srch-state">${t('searchNone', { q: hq.trim() })}</p>`;
     return html`<div className="srch-res">
-      <p className="srch-count">${t('searchCount', { places: placesText(res.places), lectures: lecturesText(res.lectures) })}</p>
+      ${!nested && html`<p className="srch-count">${t('searchCount', { places: placesText(res.places), lectures: lecturesText(res.lectures) })}</p>`}
       ${res.groups.map(g => {
         const all = open[g.lid] || g.hits.length <= SEARCH_SHOWN + 1;
         const list = all ? g.hits : g.hits.slice(0, SEARCH_SHOWN);
         return html`<div className="sr-group" key=${g.lid}>
           <div className="sr-head"><b>${LECTURE_BY_ID[g.lid].title}</b><i>${g.hits.length}</i></div>
-          ${list.map(h => html`<button className="sr-row" key=${h.minute} onClick=${() => openHit(g, h)}>
+          ${list.map(h => html`<button className="sr-row" key=${h.minute} onClick=${() => openHit(g, h, hq)}>
             <span className="sr-time"><${Icon} name="play" size=${10} /><bdi dir="ltr">${fmtTime(h.sec)}</bdi></span>
             <span className="sr-body">
               <span className="sr-txt"><${SearchSnippet} snip=${h.snip} /></span>
@@ -2963,33 +2967,41 @@ function SearchPage({ player }) {
     body = home;
   } else if (busy) {
     body = html`<p className="srch-state"><span className="spinner small"></span><span>${t('semLoading')}</span></p>`;
-  } else if (online && !note && sem && sem.q === sq) {
+  } else if (semOn) {
     body = html`<div className="srch-home">
       <h3 className="sem-h">${t('semHead')}</h3>
       <div className="sem-list">
         ${sem.results.map(r => {
           const key = r.lid + ':' + r.minute;
-          const isFull = !!full[key];
+          // الجملتان هما الدقيقة كلها تقريبًا: لا حاجة لزر «عرض الدقيقة كاملة»
+          const whole = r.quotes.join(' ').length >= r.text.trim().length * 0.9;
+          const isFull = !whole && !!full[key];
           return html`<div className="sem-card" key=${key}>
             <div className="sem-lec">${LECTURE_BY_ID[r.lid].title} · ${t('semMinute', { m: r.minute })}</div>
             ${isFull ? html`<p className="sem-q full"><${SemMarked} text=${r.text} quotes=${r.quotes} /></p>`
               : html`<p className="sem-q">«${r.quotes.join(' … ')}»</p>`}
             <div className="sem-act">
               <button className="sem-play" onClick=${() => openSem(r)}><${Icon} name="play" size=${11} />${t('semPlay', { m: r.minute })}</button>
-              <button className="sem-more" onClick=${() => toggleFull(key)} aria-expanded=${isFull}>
+              ${!whole && html`<button className="sem-more" onClick=${() => toggleFull(key)} aria-expanded=${isFull}>
                 ${isFull ? t('semLess') : t('semFull')}<${Icon} name=${isFull ? 'chevUp' : 'chevDown'} size=${15} />
-              </button>
+              </button>`}
             </div>
           </div>`;
         })}
       </div>
+      ${extra && extra.places > 0 && html`<div className="sem-kw">
+        <button className="sem-kw-row" onClick=${() => { setKwOpen(!kwOpen); searchUi.kwOpen = !kwOpen; }} aria-expanded=${kwOpen}>
+          <span>${t('semWords', { n: extra.places })}</span><${Icon} name=${kwOpen ? 'chevUp' : 'chevDown'} size=${16} />
+        </button>
+        ${kwOpen && keywordBody(extra, sq, true)}
+      </div>`}
       <p className="srch-note"><${Icon} name="infoCircle" size=${14} /><span>${t('semNote')}</span></p>
     </div>`;
   } else {
     const why = !online || note === 'offline' ? 'semOffline' : 'semFail';
     body = html`<${React.Fragment}>
       <p className="sem-off"><${Icon} name=${why === 'semOffline' ? 'wifiOff' : 'infoCircle'} size=${15} /><span>${t(why)}</span></p>
-      ${keywordBody()}
+      ${keywordBody(res, kwQuery)}
     <//>`;
   }
 

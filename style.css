@@ -1695,3 +1695,10 @@ button:active:not(:disabled) { scale: var(--press, .95); }
   .search-page .srch-field { padding: 0 10px; gap: 6px; }
   .search-page .srch-field input::placeholder { font-size: 12.5px; }
 }
+/* نسخة 104: الأزرار في سطر واحد، وصف نتائج الكلمات تحت نتائج المعنى */
+.sem-act { flex-wrap: wrap; row-gap: 4px; }
+.sem-play, .sem-more { white-space: nowrap; }
+.sem-kw { display: flex; flex-direction: column; gap: 10px; margin-top: 2px; }
+.sem-kw-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 11px 14px; border-radius: 14px;
+  background: var(--surface); border: 1px solid var(--line); color: var(--muted); font-size: 13.5px; font-weight: 700; text-align: right; }
+.sem-kw-row svg { flex-shrink: 0; color: var(--faint); }

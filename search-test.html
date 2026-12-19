@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>اختبار البحث بالمعنى</title>
+<style>
+  @font-face { font-family: Tajawal; src: url(fonts/tajawal-arabic-500-normal.woff2) format('woff2'); font-weight: 500; }
+  @font-face { font-family: Tajawal; src: url(fonts/tajawal-arabic-800-normal.woff2) format('woff2'); font-weight: 800; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 18px 14px 40px; background: #0d1714; color: #e8efe9; font-family: Tajawal, system-ui, sans-serif; font-weight: 500; }
+  h1 { font-size: 19px; margin: 0 0 12px; }
+  button { width: 100%; height: 48px; border: 0; border-radius: 14px; background: #a8cc9c; color: #10201a; font: inherit; font-weight: 800; font-size: 16px; }
+  button:disabled { opacity: .55; }
+  #score { margin: 14px 0; padding: 12px 14px; border-radius: 14px; background: #18241f; line-height: 1.8; font-size: 15px; }
+  #score b { font-size: 22px; color: #a8cc9c; }
+  .q { margin: 10px 0; padding: 10px 12px; border-radius: 14px; background: #131e1a; border: 1px solid #24342c; }
+  .q h2 { font-size: 15px; margin: 0 0 6px; display: flex; justify-content: space-between; gap: 8px; }
+  .yes { color: #a8cc9c; } .no { color: #f0a58f; }
+  ol { margin: 0; padding-inline-start: 20px; font-size: 13px; line-height: 1.7; color: #a9b8ad; }
+  li.hit { color: #e8efe9; font-weight: 800; }
+  li small { color: #7c8c81; }
+</style>
+</head>
+<body>
+<h1>اختبار البحث بالمعنى</h1>
+<button id="go">ابدأ الاختبار</button>
+<div id="score" hidden></div>
+<div id="list"></div>
+<script>
+// صفحة لصاحب الموقع: تبحث بالأسئلة العشرة وتقارن أول 5 نتائج بالمقاطع المختارة يدويًا لكل سؤال
+// (يُقبل المقطع إن جاء في الدقيقة نفسها أو قبلها أو بعدها بدقيقة)
+const API = 'https://walyastaafef-search.ka-abdullah1133.workers.dev/search';
+const REF = [{"q": "انا عايز أتفرج", "ok": [["c02", 44], ["L04", 10], ["L01", 11]]}, {"q": "أنا بحب أتفرج", "ok": [["L02", 93], ["L03", 21], ["L10", 35]]}, {"q": "عايز أنام", "ok": [["c02", 38], ["c02", 40], ["L04", 17]]}, {"q": "أنا مش متزوج", "ok": [["c04", 20], ["L19", 24], ["c02", 75]]}, {"q": "أنا مريض وعايز حاجة تسليني", "ok": [["L04", 17], ["L04", 18], ["c01", 61]]}, {"q": "دي حاجة ممتعة ليه معملهاش", "ok": [["L03", 21], ["c02", 59], ["c04", 39]]}, {"q": "كل الناس بتغلط", "ok": [["c03", 51], ["c01", 63], ["c03", 52], ["L32", 10], ["L28", 53], ["L28", 55]]}, {"q": "دة ذنب صغير", "ok": [["c02", 64], ["c03", 38], ["L03", 43], ["L26", 54], ["L28", 55]]}, {"q": "أنا طالما الفكرة جات خلاص لازم اقع", "ok": [["L04", 62], ["L04", 63], ["L07", 54]]}, {"q": "أنا كرهت نفسي", "ok": [["L11", 18], ["c03", 68], ["c03", 59], ["L11", 19], ["c03", 58]]}];
+const T = {
+  running: 'جارٍ الاختبار… {i} من {n}',
+  score: 'النتيجة: <b>{hit}</b> من {n}<br>أسئلة ظهر فيها مقطع واحد على الأقل من المقاطع المختارة.<br>المقاطع المختارة التي ظهرت: {found} من {total}',
+  yes: '✓ موجود', no: '✗ غير موجود', fail: 'تعذّر الاتصال بخادم البحث',
+};
+const $ = (id) => document.getElementById(id);
+const name = (l, m) => (l[0] === 'c' ? 'الأساسي ' + Number(l.slice(1)) : 'لقاء ' + Number(l.slice(1))) + ' · الدقيقة ' + m;
+const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const near = (r, [l, m]) => r.l === l && Math.abs(r.m - m) <= 1;
+async function run() {
+  $('go').disabled = true; $('list').innerHTML = ''; $('score').hidden = false;
+  let hit = 0, found = 0, total = 0;
+  for (let i = 0; i < REF.length; i++) {
+    $('score').textContent = T.running.replace('{i}', i + 1).replace('{n}', REF.length);
+    const { q, ok } = REF[i];
+    total += ok.length;
+    let rs = [];
+    try { const r = await fetch(API + '?q=' + encodeURIComponent(q), { cache: 'no-store' }); rs = (await r.json()).r || []; }
+    catch (e) { $('score').textContent = T.fail; $('go').disabled = false; return; }
+    const got = ok.filter(c => rs.some(r => near(r, c))).length;
+    found += got; if (got) hit++;
+    $('list').insertAdjacentHTML('beforeend', `<div class="q"><h2><span>${i + 1}. ${esc(q)}</span><span class="${got ? 'yes' : 'no'}">${got ? T.yes : T.no}</span></h2><ol>` +
+      rs.map(r => `<li class="${ok.some(c => near(r, c)) ? 'hit' : ''}">${esc(name(r.l, r.m))}<br><small>${esc((r.q || []).join(' … ').slice(0, 90))}</small></li>`).join('') + '</ol></div>');
+  }
+  $('score').innerHTML = T.score.replace('{hit}', hit).replace('{n}', REF.length).replace('{found}', found).replace('{total}', total);
+  $('go').disabled = false;
+}
+$('go').addEventListener('click', run);
+</script>
+</body>
+</html>
