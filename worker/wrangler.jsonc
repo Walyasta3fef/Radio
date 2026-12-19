@@ -1,0 +1,10 @@
+{
+  "name": "walyastaafef-search",
+  "main": "worker.js",
+  "compatibility_date": "2025-09-01",
+  "workers_dev": true,
+  "ai": { "binding": "AI" },
+  "kv_namespaces": [
+    { "binding": "INDEX", "id": "840cb86e993a4af8adc490a47a005c14" }
+  ]
+}
