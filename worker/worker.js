@@ -21,12 +21,16 @@ const PICK = 2;              // الجمل المختارة من كل دقيقة
 const AI_BATCH = 20;         // نصوص في كل طلب للنموذج
 const HOUR_LIMIT = 100;      // حماية خفية من البرامج الآلية: بحث في الساعة من الجهاز الواحد
 const ADMIN_FAILS = 10;      // محاولات كلمة مرور خاطئة في الساعة
-const FMT = 2;               // رقم طريقة بناء الفهرس: تغييره يجعل صفحة البناء تعيد بناء كل اللقاءات
+const FMT = 3;               // رقم طريقة بناء الفهرس: تغييره يجعل صفحة البناء تعيد بناء كل اللقاءات
 const MIN_WORDS = 25;        // الدقيقة التي فيها أقل من هذا من كلام الكوتش لا تدخل الفهرس
 const CTX_WORDS = 30;        // كلمات من الدقيقة السابقة واللاحقة تُضاف للمعنى
 // سطر المعنى يدل على دقيقة بلا محتوى (انتظار، صمت، كلام تقني...)، فلا تدخل الفهرس إلا إن كان فيها كلام كثير
 const FILLER_RE = /^(?:صمت|كلام تقني|تحية|استراحة|اختبار الصوت|غير واضح|انتظار (?:الحضور|الحاضرين|من |ردود|مشارك|المشارك|الباقين|انتهاء))|\((?:كلام تقني|كلام قليل)\)/;
 const FILLER_MAX = 80;
+const POOL = 20;              // المرشحون من البحث بالمتجهات قبل إعادة الترتيب
+const RERANK_MODEL = '@cf/qwen/qwen3-30b-a3b-fp8';
+const RERANK_WORDS = 70;     // كلمات من كلام الكوتش لكل مرشح يقرؤها نموذج الترتيب
+const PART_WEIGHT = 0.93;    // دقيقة أغلبها مشاركات: تنزل قليلًا في الترتيب
 
 const mem = { meta: null, vec: null, at: 0, texts: new Map(), hits: new Map() };
 
@@ -52,26 +56,29 @@ function tooMany(key, limit) {
 
 // تقسيم نص الدقيقة إلى جمل: عند علامات الوقف، والجملة الطويلة تُقسم كل 16 كلمة تقريبًا،
 // والقصيرة جدًا تُضم إلى ما قبلها. كل جملة جزء حرفي من النص الأصلي
-function pieces(text) {
+function pieces(text) { return pieceList(text).map(x => x.s); }
+// الجمل مع رقم الجملة الأصلية التي جاءت منها (الجملة الطويلة بلا علامات وقف تُقسم أجزاء لها رقم واحد)
+function pieceList(text) {
   const out = [];
   const re = /[^.؟?!…\n]+[.؟?!…]*/g;
-  let m;
+  let m, g = 0;
   while ((m = re.exec(text))) {
     const s = m[0].trim();
     if (!s) continue;
+    g++;
     const words = s.split(/\s+/);
-    if (words.length <= 24) { out.push(s); continue; }
+    if (words.length <= 24) { out.push({ s, g }); continue; }
     const n = Math.ceil(words.length / 16);
     const size = Math.ceil(words.length / n);
-    for (let i = 0; i < words.length; i += size) out.push(words.slice(i, i + size).join(' '));
+    for (let i = 0; i < words.length; i += size) out.push({ s: words.slice(i, i + size).join(' '), g });
   }
   const merged = [];
-  for (const s of out) {
-    if (merged.length && s.split(/\s+/).length < 4) merged[merged.length - 1] += ' ' + s;
-    else merged.push(s);
+  for (const x of out) {
+    if (merged.length && x.s.split(/\s+/).length < 4) merged[merged.length - 1].s += ' ' + x.s;
+    else merged.push({ s: x.s, g: x.g });
   }
   // الضم يصنع نصًا ليس جزءًا حرفيًا إن اختلفت المسافات، فيُعاد البحث عنه في الأصل
-  return merged.map(s => findIn(text, s)).filter(Boolean);
+  return merged.map(x => ({ s: findIn(text, x.s), g: x.g })).filter(x => x.s);
 }
 function findIn(text, s) {
   if (text.includes(s)) return s;
@@ -97,7 +104,32 @@ function isParticipant(p) {
   while ((m = READ_RE.exec(p))) if (!SPEAKER_NOT.has(m[1]) && !/^\d/.test(m[1])) return true;
   return false;
 }
-const coachPieces = (text) => pieces(text).filter(p => !isParticipant(p));
+// جمل لا معنى لها في البحث: استراحة، نهاية اللقاء، ترحيب، طلب الكتابة في الشات، الصوت والمايك
+const NOISE_RE = /ناخد بريك|ناخد استراحه|ناخد استراحة|نرجع نكمل|للأذان|للاذان|بعد الأذان|بعد الاذان|كانت نهاية|كانت نهايه|نكتفي|كفارة المجلس|كفاره المجلس|السلام عليكم|ازيكم|إزيكم|أهلا وسهلا|اهلا وسهلا|اهلا بيكم|أهلا بيكم|العدد بيزيد|العدد ما شاء الله|نورتونا|منورين|منورة|اكتبوا واحد|يكتب واحد|اكتب واحد|اللي خلص يكتب|ارفع ايدك|ارفع إيدك|يرفع ايده|يرفع إيده|المايك|الميكروفون|المايكروفون|سامعني|سامعيني|سامعينني|الصوت واضح|الصوت مش واضح|افتح المايك|\[غير واضح\]/;
+// كلمة يبدأ بها رد الكوتش بعد قراءة رسالة مشارك
+const REPLY_RE = /(?:^|[\s،,])(?:تمام|جميل|بالظبط|بالضبط|أوكي|اوكي|طيب|ماشي|حلو|الله ينور|عاش|ممتاز|بص|شوف|ما هو|لا|لأ)(?=$|[\s،,.؟?!])/;
+// رسالة المشارك المقروءة تمتد إلى آخر الجملة التي بدأت فيها (التفريغ قليل علامات الوقف)، إلا إن ظهر فيها رد الكوتش
+function coachPieces(text) {
+  const out = [];
+  let readG = -1;
+  for (const { s: p, g } of pieceList(text)) {
+    let q = p;
+    if (isParticipant(q)) {
+      readG = g;
+      continue;
+    }
+    if (g === readG) {
+      const m = REPLY_RE.exec(q);
+      if (!m) continue;
+      q = q.slice(m.index + (/^[\s،,]/.test(m[0]) ? 1 : 0)).replace(/^[\s،,]+/, '');
+      readG = -1;
+    } else readG = -1;
+    if (NOISE_RE.test(q)) continue;
+    if (wordCount(q) >= 3) out.push(q);
+  }
+  return out;
+}
+const PART_TOPIC_RE = /^(?:مشاركة|مشاركات|مشارك|إجابة المشارك|إجابات|سؤال المشارك|قراءة)/;
 const wordCount = (s) => (s.match(/\S+/g) || []).length;
 const headWords = (s, n) => (s.match(/\S+/g) || []).slice(0, n).join(' ');
 const tailWords = (s, n) => (s.match(/\S+/g) || []).slice(-n).join(' ');
@@ -156,7 +188,8 @@ async function loadIndex(env) {
 }
 async function lectureTexts(env, lec) {
   if (mem.texts.has(lec)) return mem.texts.get(lec);
-  const t = (await env.INDEX.get('t:' + lec, { type: 'json' })) || {};
+  const raw = (await env.INDEX.get('t:' + lec, { type: 'json' })) || {};
+  const t = raw.t ? raw : { t: raw, p: {} };     // الصيغة القديمة: نصوص فقط
   mem.texts.set(lec, t);
   return t;
 }
@@ -173,38 +206,67 @@ async function handleSearch(req, env) {
   const [qv] = await embed(env, [q]);
   const dim = meta.dim, n = meta.ids.length, vec = mem.vec, sc = meta.sc;
 
-  // أعلى 5 دقائق
+  // أقرب POOL دقيقة بالمتجهات
   const best = [];
   for (let r = 0; r < n; r++) {
     let s = 0;
     const off = r * dim;
     for (let i = 0; i < dim; i++) s += qv[i] * vec[off + i];
     s *= sc[r];
-    if (best.length < TOP || s > best[best.length - 1].s) {
+    if (best.length < POOL || s > best[best.length - 1].s) {
       best.push({ r, s });
       best.sort((a, b) => b.s - a.s);
-      if (best.length > TOP) best.pop();
+      if (best.length > POOL) best.pop();
     }
   }
-
-  // من كل دقيقة: أقرب جملتين لمعنى النص، بترتيبهما في الكلام
-  const rows = [];
-  const all = [];
+  const cands = [];
   for (const b of best) {
     const [lec, min] = meta.ids[b.r];
-    const text = (await lectureTexts(env, lec))[min] || '';
+    const lt = await lectureTexts(env, lec);
+    const text = lt.t[min] || '';
     let ps = coachPieces(text);
     if (!ps.length) ps = pieces(text);
-    rows.push({ l: lec, m: min, s: Math.round(b.s * 1000) / 1000, t: text, ps, from: all.length });
-    ps.forEach(p => all.push(p));
+    cands.push({ l: lec, m: min, s: b.s, t: text, p: lt.p[min] || '', ps });
   }
+
+  // إعادة الترتيب بنموذج لغوي يقرأ السؤال والمرشحين؛ وإن تعذّر (أو نفدت الحصة المجانية) يبقى ترتيب المتجهات
+  let order = null;
+  try { order = await rerank(env, q, cands); } catch (e) { order = null; }
+  const top = (order || cands.map((_, i) => i)).slice(0, TOP).map(i => cands[i]);
+
+  // من كل دقيقة: أقرب جملتين لمعنى النص، بترتيبهما في الكلام
+  const all = [];
+  top.forEach(c => { c.from = all.length; c.ps.forEach(p => all.push(p)); });
   const pv = all.length ? await embed(env, all) : [];
-  const results = rows.map(row => {
-    const scored = row.ps.map((p, i) => ({ i, s: dot(qv, pv[row.from + i]) }));
+  const results = top.map(c => {
+    const scored = c.ps.map((p, i) => ({ i, s: dot(qv, pv[c.from + i]) }));
     const pick = scored.sort((a, b) => b.s - a.s).slice(0, PICK).map(x => x.i).sort((a, b) => a - b);
-    return { l: row.l, m: row.m, s: row.s, q: pick.map(i => row.ps[i]), t: row.t };
+    return { l: c.l, m: c.m, s: Math.round(c.s * 1000) / 1000, q: pick.map(i => c.ps[i]), t: c.t };
   });
-  return json(req, { r: results });
+  return json(req, { r: results, rr: !!order });
+}
+
+// النموذج يرجع أرقام المرشحين الأنسب للسؤال بالترتيب؛ يُكمَّل الباقي بترتيب المتجهات
+async function rerank(env, q, cands) {
+  if (cands.length <= 1) return null;
+  const list = cands.map((c, i) => `[${i + 1}] ${c.p ? 'الموضوع: ' + c.p + '\n' : ''}الكلام: ${headWords(c.ps.join(' '), RERANK_WORDS)}`).join('\n\n');
+  const sys = 'أنت تساعد في البحث داخل لقاءات مدرب يساعد الشباب على ترك الإباحية. سيكتب الزائر جملة بالعامية عمّا يشغله، وأمامك مقاطع مرقمة من كلام المدرب. '
+    + 'اختر المقاطع التي يرد فيها المدرب على حالة الزائر أو يناقش فكرته نفسها مباشرة، ورتّبها من الأنسب إلى الأقل. '
+    + 'تجاهل ما هو ترحيب أو استراحة أو كلام تقني أو قراءة لرسائل الحضور دون رد عليها، وما يذكر الكلمات نفسها دون معناها. '
+    + `أجب بأرقام فقط مفصولة بفواصل، ${TOP} أرقام على الأكثر، دون أي كلام آخر.`;
+  const r = await env.AI.run(RERANK_MODEL, {
+    messages: [{ role: 'system', content: sys }, { role: 'user', content: `جملة الزائر: «${q}»\n\nالمقاطع:\n${list}\n\nالأرقام: /no_think` }],
+    max_tokens: 300, temperature: 0,
+  });
+  let txt = '';
+  if (r && typeof r.response === 'string') txt = r.response;
+  else if (r && r.choices && r.choices[0]) txt = (r.choices[0].message && r.choices[0].message.content) || r.choices[0].text || '';
+  txt = String(txt).replace(/<think>[\s\S]*?(<\/think>|$)/g, '');
+  const seen = new Set(), order = [];
+  (txt.match(/\d+/g) || []).forEach(x => { const i = Number(x) - 1; if (i >= 0 && i < cands.length && !seen.has(i)) { seen.add(i); order.push(i); } });
+  if (!order.length) return null;
+  cands.forEach((_, i) => { if (!seen.has(i)) order.push(i); });
+  return order;
 }
 
 async function readBody(req) { try { return await req.json(); } catch (e) { return {}; } }
@@ -245,7 +307,10 @@ async function handleAdmin(req, env, path) {
     // كلام الكوتش وحده في كل دقيقة، وتُترك الدقائق الفارغة أو التي كلها انتظار وكلام تقني
     const all = mins.filter(x => x && String(x.t || '').trim()).map(x => {
       const coach = coachPieces(String(x.t)).join(' ');
-      return { n: x.n, t: String(x.t), p: String(x.p || ''), coach, w: wordCount(coach) };
+      const w = wordCount(coach);
+      const p = String(x.p || '');
+      const part = PART_TOPIC_RE.test(p) || w < wordCount(String(x.t)) * 0.6;
+      return { n: x.n, t: String(x.t), p, coach, w, wt: part ? PART_WEIGHT : 1 };
     });
     const items = all.filter(x => x.w >= MIN_WORDS && !(FILLER_RE.test(x.p) && x.w < FILLER_MAX));
     // ما يُحوَّل إلى متجه: سطر المعنى بالفصحى، ثم كلام الكوتش في الدقيقة، ثم طرف مما قبلها وما بعدها
@@ -258,10 +323,11 @@ async function handleAdmin(req, env, path) {
     const packed = new Int8Array(vecs.length * dim);
     const sc = [];
     vecs.forEach((v, i) => { const { q, sc: s } = quantize(v); packed.set(q, i * dim); sc.push(s); });
-    const texts = {};
-    items.forEach(x => { texts[x.n] = x.t; });
-    await env.INDEX.put('v:' + lec, JSON.stringify({ dim, mins: items.map(x => x.n), sc, b64: toB64(new Uint8Array(packed.buffer)) }));
-    await env.INDEX.put('t:' + lec, JSON.stringify(texts));
+    const texts = {}, topics = {};
+    items.forEach(x => { texts[x.n] = x.t; topics[x.n] = x.p; });
+    // معامل التكبير يحمل وزن الدقيقة أيضًا (الدقائق التي أغلبها مشاركات تنزل قليلًا)
+    await env.INDEX.put('v:' + lec, JSON.stringify({ dim, mins: items.map(x => x.n), sc: sc.map((v, i) => v * items[i].wt), b64: toB64(new Uint8Array(packed.buffer)) }));
+    await env.INDEX.put('t:' + lec, JSON.stringify({ t: texts, p: topics }));
     await env.INDEX.put('h:' + lec, '1', { metadata: { h: String(body.h || '') } });
     return json(req, { ok: true, n: items.length, skipped: all.length - items.length });
   }
