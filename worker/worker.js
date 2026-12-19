@@ -21,16 +21,17 @@ const PICK = 2;              // الجمل المختارة من كل دقيقة
 const AI_BATCH = 20;         // نصوص في كل طلب للنموذج
 const HOUR_LIMIT = 100;      // حماية خفية من البرامج الآلية: بحث في الساعة من الجهاز الواحد
 const ADMIN_FAILS = 10;      // محاولات كلمة مرور خاطئة في الساعة
-const FMT = 3;               // رقم طريقة بناء الفهرس: تغييره يجعل صفحة البناء تعيد بناء كل اللقاءات
+const FMT = 4;               // رقم طريقة بناء الفهرس: تغييره يجعل صفحة البناء تعيد بناء كل اللقاءات
 const MIN_WORDS = 25;        // الدقيقة التي فيها أقل من هذا من كلام الكوتش لا تدخل الفهرس
 const CTX_WORDS = 30;        // كلمات من الدقيقة السابقة واللاحقة تُضاف للمعنى
 // سطر المعنى يدل على دقيقة بلا محتوى (انتظار، صمت، كلام تقني...)، فلا تدخل الفهرس إلا إن كان فيها كلام كثير
 const FILLER_RE = /^(?:صمت|كلام تقني|تحية|استراحة|اختبار الصوت|غير واضح|انتظار (?:الحضور|الحاضرين|من |ردود|مشارك|المشارك|الباقين|انتهاء))|\((?:كلام تقني|كلام قليل)\)/;
 const FILLER_MAX = 80;
 const POOL = 20;              // المرشحون من البحث بالمتجهات قبل إعادة الترتيب
-const RERANK_MODEL = '@cf/qwen/qwen3-30b-a3b-fp8';
-const RERANK_WORDS = 70;     // كلمات من كلام الكوتش لكل مرشح يقرؤها نموذج الترتيب
+const RERANK_MODEL = '@cf/google/gemma-4-26b-a4b-it';
+const RERANK_WORDS = 60;     // كلمات من كلام الكوتش لكل مرشح يقرؤها نموذج الترتيب
 const PART_WEIGHT = 0.93;    // دقيقة أغلبها مشاركات: تنزل قليلًا في الترتيب
+const ADMIN_WEIGHT = 0.8;    // دقيقة سطر معناها كلام إداري فقط (ختام، أذان، كلام تقني): تنزل كثيرًا ولا تُحذف
 
 const mem = { meta: null, vec: null, at: 0, texts: new Map(), hits: new Map() };
 
@@ -128,6 +129,28 @@ function coachPieces(text) {
     if (wordCount(q) >= 3) out.push(q);
   }
   return out;
+}
+// دقيقة إدارية: سطر معناها لا يبقى فيه بعد حذف العبارات الإدارية إلا كلمتان على الأكثر،
+// فالدقيقة التي فيها فكرة مع كلام إداري تبقى في ترتيبها
+const ADMIN_PH_RE = new RegExp([
+  'دعاء كفارة المجلس', 'كفارة المجلس', 'والسلام', 'السلام', 'تحية الختام', 'ختام (?:اللقاء|الفقرة|النقاش)?', 'الختام', 'الاكتفاء بهذا القدر',
+  'شكر (?:الحضور|المشاركين|المشارك|المتطوع|الكوتش للمشاركين)', 'الشكر', 'الثناء على (?:التفاعل|الحضور|المشاركة)',
+  'تحية (?:الحضور|المشاركين|للمشارك|المشترك\\S*)', 'تحية', 'الترحيب(?: بالحضور| بالحاضرين)?', 'ترحيب بحاضر', 'ترحيب',
+  'استراحة(?: للأذان| قصيرة)?', 'التوقف لترديد الأذان', 'ترديد الأذان',
+  'انتظار (?:الأذان|الحضور|الحاضرين|ردود الحضور|مشاركات الحاضرين|كتابة الحاضرين|المشاركين|الباقين)', 'الأذان',
+  'كلام تقني(?: عن \\S+(?: \\S+)?)?', 'ضبط الصوت', '(?:مشكلة|مشكلات|صعوبات تقنية) في الصوت', 'الصوت', 'الميكروفون', 'المايك',
+  '(?:الدعوة|دعوة) (?:لتفعيل|إلى تفعيل) المجموعة', 'تفعيل المجموعة', 'موعد اللقاء القادم', 'رفع التسجيل(?: في اليوم التالي)?',
+  'سؤال الحضور عن (?:أكثر )?ما استفادوه(?: اليوم)?', 'افتتاح (?:لقاء|اللقاء)(?: \\S+){0,3}',
+].join('|'), 'g');
+const ADMIN_STOP = new Set('و ثم مع في عن على من إلى أن بعد قبل كالعادة كالمعتاد المعتادة اليوم هذا هذه بسبب لأن الحضور للحضور الحاضرين المشاركين بحاضر'.split(' '));
+function isAdminTopic(p) {
+  p = String(p || '');
+  ADMIN_PH_RE.lastIndex = 0;
+  if (!ADMIN_PH_RE.test(p)) return false;
+  ADMIN_PH_RE.lastIndex = 0;
+  const rest = p.replace(ADMIN_PH_RE, ' ').split(/[\s،,:؛.؟?()«»]+/)
+    .filter(x => x && !ADMIN_STOP.has(x) && !/^[وف]?(?:ال)?(?:لقاء|اللقاء)$/.test(x));
+  return rest.length <= 2;
 }
 const PART_TOPIC_RE = /^(?:مشاركة|مشاركات|مشارك|إجابة المشارك|إجابات|سؤال المشارك|قراءة)/;
 const wordCount = (s) => (s.match(/\S+/g) || []).length;
@@ -230,8 +253,9 @@ async function handleSearch(req, env) {
   }
 
   // إعادة الترتيب بنموذج لغوي يقرأ السؤال والمرشحين؛ وإن تعذّر (أو نفدت الحصة المجانية) يبقى ترتيب المتجهات
-  let order = null;
-  try { order = await rerank(env, q, cands); } catch (e) { order = null; }
+  let order = null, why = 'few';
+  try { const rk = await rerank(env, q, cands); order = rk.order; why = rk.why; }
+  catch (e) { order = null; why = 'error: ' + String((e && e.message) || e).slice(0, 160); }
   const top = (order || cands.map((_, i) => i)).slice(0, TOP).map(i => cands[i]);
 
   // من كل دقيقة: أقرب جملتين لمعنى النص، بترتيبهما في الكلام
@@ -243,30 +267,37 @@ async function handleSearch(req, env) {
     const pick = scored.sort((a, b) => b.s - a.s).slice(0, PICK).map(x => x.i).sort((a, b) => a - b);
     return { l: c.l, m: c.m, s: Math.round(c.s * 1000) / 1000, q: pick.map(i => c.ps[i]), t: c.t };
   });
-  return json(req, { r: results, rr: !!order });
+  return json(req, { r: results, rr: !!order, rrw: why });
 }
 
 // النموذج يرجع أرقام المرشحين الأنسب للسؤال بالترتيب؛ يُكمَّل الباقي بترتيب المتجهات
+// يعيد { order, why }: order ترتيب المرشحين أو null، وwhy سبب قصير يظهر في صفحة الاختبار
 async function rerank(env, q, cands) {
-  if (cands.length <= 1) return null;
+  if (cands.length <= 1) return { order: null, why: 'few' };
   const list = cands.map((c, i) => `[${i + 1}] ${c.p ? 'الموضوع: ' + c.p + '\n' : ''}الكلام: ${headWords(c.ps.join(' '), RERANK_WORDS)}`).join('\n\n');
-  const sys = 'أنت تساعد في البحث داخل لقاءات مدرب يساعد الشباب على ترك الإباحية. سيكتب الزائر جملة بالعامية عمّا يشغله، وأمامك مقاطع مرقمة من كلام المدرب. '
+  const sys = 'أنت تساعد في البحث داخل لقاءات مدرب يساعد الشباب على التعافي من إدمان الإباحية. سيكتب الزائر جملة بالعامية عمّا يشغله، وأمامك مقاطع مرقمة من كلام المدرب. '
     + 'اختر المقاطع التي يرد فيها المدرب على حالة الزائر أو يناقش فكرته نفسها مباشرة، ورتّبها من الأنسب إلى الأقل. '
-    + 'تجاهل ما هو ترحيب أو استراحة أو كلام تقني أو قراءة لرسائل الحضور دون رد عليها، وما يذكر الكلمات نفسها دون معناها. '
+    + 'تجاهل ما هو ختام أو شكر أو ترحيب أو استراحة أو كلام تقني أو قراءة لرسائل الحضور دون رد عليها، وما يذكر الكلمات نفسها دون معناها. '
     + `أجب بأرقام فقط مفصولة بفواصل، ${TOP} أرقام على الأكثر، دون أي كلام آخر.`;
   const r = await env.AI.run(RERANK_MODEL, {
-    messages: [{ role: 'system', content: sys }, { role: 'user', content: `جملة الزائر: «${q}»\n\nالمقاطع:\n${list}\n\nالأرقام: /no_think` }],
-    max_tokens: 300, temperature: 0,
+    messages: [{ role: 'system', content: sys }, { role: 'user', content: `جملة الزائر: «${q}»\n\nالمقاطع:\n${list}\n\nالأرقام:` }],
+    max_completion_tokens: 200, temperature: 0,
+    chat_template_kwargs: { enable_thinking: false },
   });
-  let txt = '';
+  let txt = '', fin = '';
   if (r && typeof r.response === 'string') txt = r.response;
-  else if (r && r.choices && r.choices[0]) txt = (r.choices[0].message && r.choices[0].message.content) || r.choices[0].text || '';
-  txt = String(txt).replace(/<think>[\s\S]*?(<\/think>|$)/g, '');
+  else if (r && r.choices && r.choices[0]) {
+    const c = r.choices[0];
+    txt = (c.message && c.message.content) || c.text || '';
+    fin = c.finish_reason || '';
+  }
+  txt = String(txt).replace(/<think>[\s\S]*?(<\/think>|$)/g, '')
+    .replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x660));
   const seen = new Set(), order = [];
   (txt.match(/\d+/g) || []).forEach(x => { const i = Number(x) - 1; if (i >= 0 && i < cands.length && !seen.has(i)) { seen.add(i); order.push(i); } });
-  if (!order.length) return null;
+  if (!order.length) return { order: null, why: 'no numbers' + (fin ? ' (' + fin + ')' : '') + ': ' + txt.slice(0, 80) };
   cands.forEach((_, i) => { if (!seen.has(i)) order.push(i); });
-  return order;
+  return { order, why: 'ok' };
 }
 
 async function readBody(req) { try { return await req.json(); } catch (e) { return {}; } }
@@ -310,7 +341,8 @@ async function handleAdmin(req, env, path) {
       const w = wordCount(coach);
       const p = String(x.p || '');
       const part = PART_TOPIC_RE.test(p) || w < wordCount(String(x.t)) * 0.6;
-      return { n: x.n, t: String(x.t), p, coach, w, wt: part ? PART_WEIGHT : 1 };
+      const wt = Math.min(part ? PART_WEIGHT : 1, isAdminTopic(p) ? ADMIN_WEIGHT : 1);
+      return { n: x.n, t: String(x.t), p, coach, w, wt };
     });
     const items = all.filter(x => x.w >= MIN_WORDS && !(FILLER_RE.test(x.p) && x.w < FILLER_MAX));
     // ما يُحوَّل إلى متجه: سطر المعنى بالفصحى، ثم كلام الكوتش في الدقيقة، ثم طرف مما قبلها وما بعدها
