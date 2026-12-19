@@ -253,6 +253,8 @@ function openFromMini(hash, mini) {
 // =====================
 // التنقل بين الصفحات دون إعادة تحميل، فلا يتوقف الصوت
 // =====================
+// رابط مشاركة ينتظر صفحة اللقاء لتطبيقه
+const SHARE_OPEN = { id: null, sec: 0 };
 function parseRoute() {
   const h = location.hash;
   let m = /^#\/radio\/(normal|fast)$/.exec(h);
@@ -274,6 +276,14 @@ function parseRoute() {
   if (m) return { page: 'tzp', who: m[1], key: m[2] };
   m = /^#\/lecture\/(\w+)$/.exec(h);
   if (m && LECTURE_BY_ID[m[1]]) return { page: 'lecture', id: m[1], variant: 'normal' };
+  // رابط مشاركة: يفتح اللقاء على الثانية المحددة، ثم يُنظَّف الرابط
+  m = /^#\/lecture\/(\w+)\?t=(\d{1,6})$/.exec(h);
+  if (m && LECTURE_BY_ID[m[1]]) {
+    SHARE_OPEN.id = m[1]; SHARE_OPEN.sec = Number(m[2]);
+    history.replaceState(history.state, '', '#/lecture/' + m[1]);
+    if (typeof NAV !== 'undefined') NAV.hashes[NAV.cur] = location.hash;
+    return { page: 'lecture', id: m[1], variant: 'normal' };
+  }
   // النسخة السريعة من لقاءات الكورس أُلغيت: روابطها القديمة تفتح الصفحة العادية
   m = /^#\/fast\/(\w+)$/.exec(h);
   if (m && LECTURE_BY_ID[m[1]]) { history.replaceState(history.state, '', '#/lecture/' + m[1]); if (typeof NAV !== 'undefined') NAV.hashes[NAV.cur] = location.hash; return { page: 'lecture', id: m[1], variant: 'normal' }; }
@@ -448,6 +458,8 @@ function useOnline() {
 const silenceLocked = (id) => SILENCE_AFTER_DONE.includes(id) && !progress.isDone(id);
 // اختيار «حذف السكتات» يبقى على هذا الجهاز 24 ساعة من وقت تشغيله، ويُطبَّق في كل لقاء يُتاح فيه،
 // وإيقافه يلغيه فورًا. يُحفظ وقت الانتهاء فقط
+// لقاء فُتح من البحث أو من رابط مشاركة: يُشغَّل مرة واحدة مع «حذف السكتات» دون تغيير الاختيار المحفوظ
+const SIL_ONCE = { id: null };
 const SIL_PREF_KEY = 'skipSilUntil';
 const SIL_PREF_MS = 24 * 3600000;
 const silPref = {
@@ -569,7 +581,9 @@ function usePlayer(volume) {
     lectureRef.current = id;
     variantRef.current = v;
     // يعود «حذف السكتات» إن كان المستخدم قد شغّله خلال آخر 24 ساعة، في اللقاءات التي فُتح فيها
-    const sil = m === 'lecture' && v === 'normal' && !!id && silPref.on() && !silenceLocked(id);
+    const once = SIL_ONCE.id === id;
+    if (once) SIL_ONCE.id = null;
+    const sil = m === 'lecture' && v === 'normal' && !!id && (silPref.on() || once) && !silenceLocked(id);
     if (sil) silences.load(id);
     applySkipSil(sil);
     setSlowNet(null);
@@ -1260,6 +1274,7 @@ const ICON_PATHS = {
   key: html`<g><circle cx="7.5" cy="15.5" r="4.5"></circle><path d="M10.7 12.3L20 3"></path><path d="M16 7l3 3"></path><path d="M14 9l2 2"></path></g>`,
   scale: html`<g><path d="M12 4v16M7 20h10M5 7h14"></path><path d="M5 7l-3 6a3 3 0 0 0 6 0zM19 7l-3 6a3 3 0 0 0 6 0z"></path></g>`,
   x: html`<path d="M6 6l12 12M18 6L6 18"></path>`,
+  share: html`<g><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"></path></g>`,
   cut: html`<g><circle cx="6" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><path d="M20 4L8.12 15.88M14.47 14.48L20 20M8.12 8.12L12 12"></path></g>`,
   crown: html`<path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5z"></path>`,
   leaf: html`<g><path d="M6 18C6 10 11 5.5 19 5c.2 8-4.6 13-12 13z"></path><path d="M6 18c2.6-3.6 5.4-6.2 9-8.4"></path></g>`,
@@ -2821,6 +2836,7 @@ function playAtSec(player, lid, sec) {
   const sil = silences.available(lid) && !silenceLocked(lid);
   if (sil) silences.load(lid);
   const mine = player.mode === 'lecture' && player.lectureId === lid && player.variant === 'normal';
+  if (sil && !mine) SIL_ONCE.id = lid;
   if (mine) {
     player.seekLecture(lid, sec);
     if (!player.isPlaying) player.playLecture(lid);
@@ -2829,6 +2845,45 @@ function playAtSec(player, lid, sec) {
     player.playLecture(lid);
   }
   if (sil && player.skipSilNow) player.skipSilNow(true);
+}
+
+// فتح لقاء على ثانية محددة دون تشغيل (المتصفح لا يسمح بالتشغيل قبل أن يضغط المستخدم)
+function openAtSec(player, lid, sec) {
+  sec = Math.max(0, Math.min(LECTURE_BY_ID[lid].normal - 1, Number(sec) || 0));
+  const sil = silences.available(lid) && !silenceLocked(lid);
+  if (sil) silences.load(lid);
+  const mine = player.mode === 'lecture' && player.lectureId === lid && player.variant === 'normal';
+  if (mine) { player.seekLecture(lid, sec); if (sil && player.skipSilNow) player.skipSilNow(true); }
+  else { progress.setPosition(lid, sec); if (sil) SIL_ONCE.id = lid; }
+}
+
+// رابط مشاركة للقاء من ثانية محددة: مشاركة الجهاز على الهاتف، ونسخ الرابط على الكمبيوتر
+function flashToast(msg) {
+  const el = document.createElement('p');
+  el.className = 'toast toast-float';
+  el.setAttribute('role', 'status');
+  el.textContent = msg;
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 2200);
+}
+function copyText(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text);
+  return new Promise((ok, fail) => {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy') ? ok() : fail(); } catch (e) { fail(e); } finally { ta.remove(); }
+  });
+}
+function shareLecture(lid, sec) {
+  const lec = LECTURE_BY_ID[lid];
+  if (!lec) return;
+  sec = Math.max(0, Math.floor(Number(sec) || 0));
+  const url = location.origin + location.pathname + '#/lecture/' + lid + '?t=' + sec;
+  const text = t('shareText', { title: lec.title, m: Math.floor(sec / 60) + 1 });
+  const phone = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  if (phone && navigator.share) { navigator.share({ title: lec.title, text, url }).catch(() => {}); return; }
+  copyText(text + '\n' + url).then(() => flashToast(t('shareCopied')), () => {});
 }
 
 function useSearchVersion() {
@@ -2859,6 +2914,8 @@ function SearchPage({ player }) {
   useEffect(() => {
     if ((!searchUi.q || searchUi.focus) && inputRef.current) inputRef.current.focus();
     searchUi.focus = false;
+    // الخصوصية: عند الخروج من البحث يُمسح كل ما كُتب، فلا يراه من يفتح الجهاز بعده
+    return () => Object.assign(searchUi, { q: '', dq: '', sq: '', sem: null, note: null, open: {}, full: {}, kwOpen: false });
   }, []);
   useEffect(() => {
     searchUi.q = q;
@@ -2878,7 +2935,6 @@ function SearchPage({ player }) {
   const run = (text) => {
     text = String(text || '').trim();
     if (srNormalize(text).replace(/ /g, '').length < 2) return;
-    search.addRecent(text);
     const id = ++reqRef.current;
     setSq(text); setFull({}); setKwOpen(false); remember({ sq: text, full: {}, kwOpen: false });
     if (navigator.onLine === false) { setSem(null); setNote('offline'); remember({ sem: null, note: 'offline' }); return; }
@@ -2897,17 +2953,15 @@ function SearchPage({ player }) {
       })
       .finally(() => { if (id === reqRef.current) setBusy(false); });
   };
-  const pick = (text) => { setQ(text); setDq(text); run(text); if (inputRef.current) inputRef.current.blur(); };
   const submit = (e) => {
     e.preventDefault();
     if (inputRef.current) inputRef.current.blur();
-    if (online) run(q); else search.addRecent(q);
+    if (online) run(q);
   };
   const clear = () => { setQ(''); setDq(''); if (inputRef.current) inputRef.current.focus(); };
   const expand = (lid) => { const o = Object.assign({}, open, { [lid]: true }); searchUi.open = o; setOpen(o); };
   const toggleFull = (key) => { const f = Object.assign({}, full, { [key]: !full[key] }); searchUi.full = f; setFull(f); };
   const openHit = (group, hit, hq) => {
-    search.addRecent(hq);
     searchUi.active = { q: hq.trim(), lid: group.lid, hits: group.hits, i: group.hits.indexOf(hit) };
     playAtSec(player, group.lid, hit.sec);
     go('#/lecture/' + group.lid);
@@ -2919,22 +2973,12 @@ function SearchPage({ player }) {
     go('#/lecture/' + r.lid);
   };
 
-  const recent = search.recent();
   const typed = q.trim();
   const shown = online ? sq : typed;                 // النص الذي تُعرض نتائجه الآن
   const waiting = online && typed !== sq && !busy;    // نص جديد لم يُرسل بعد
   const harm = !!typed && !waiting && srIsHarm(shown);
 
   const home = html`<div className="srch-home">
-    ${recent.length > 0 && html`<section className="srch-sec">
-      <h3>${t('searchRecent')} <button className="srch-link" onClick=${() => search.clearRecent()}>${t('searchClearAll')}</button></h3>
-      <ul className="srch-hist">
-        ${recent.map(r => html`<li key=${r}>
-          <button className="srch-hist-main" onClick=${() => pick(r)}><${Icon} name="clock" size=${17} /><span>${r}</span></button>
-          <button className="srch-hist-x" onClick=${() => search.removeRecent(r)} aria-label=${t('delete') + ' ' + r}><${Icon} name="x" size=${15} /></button>
-        </li>`)}
-      </ul>
-    </section>`}
     <p className="srch-note"><${Icon} name="infoCircle" size=${14} /><span>${t('semNote')}</span></p>
   </div>`;
 
@@ -2983,6 +3027,7 @@ function SearchPage({ player }) {
           const isFull = !whole && !!full[key];
           return html`<div className="sem-card" key=${key}>
             <div className="sem-lec">${LECTURE_BY_ID[r.lid].title} · ${t('semMinute', { m: r.minute })}</div>
+            <button className="sem-share" onClick=${() => shareLecture(r.lid, r.sec)} aria-label=${t('share')} title=${t('share')}><${Icon} name="share" size=${16} /></button>
             ${isFull ? html`<p className="sem-q full"><${SemMarked} text=${r.text} quotes=${r.quotes} /></p>`
               : html`<p className="sem-q">«${r.quotes.join(' … ')}»</p>`}
             <div className="sem-act">
@@ -3017,7 +3062,7 @@ function SearchPage({ player }) {
         <${Icon} name="search" size=${18} />
         <input ref=${inputRef} type="search" value=${q} onChange=${e => setQ(e.target.value)}
           placeholder=${t('searchPlaceholder')} aria-label=${t('searchBtn')} enterKeyHint="search"
-          autoComplete="off" autoCorrect="off" spellCheck=${false} maxLength=${120} />
+          name="q-noautofill" autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck=${false} maxLength=${120} />
         ${q && html`<button type="button" className="srch-clear" onClick=${clear} aria-label=${t('searchClear')}><${Icon} name="x" size=${13} /></button>`}
       </form>
     </div>
@@ -3744,6 +3789,17 @@ function LecturePage({ id, variant, player }) {
   // نتائج البحث في هذا اللقاء إذا فُتح من صفحة البحث: علامات على الشريط وبطاقة للتنقل بينها
   const [sAct, setSAct] = useState(() => (!fast && searchUi.active && searchUi.active.lid === id ? searchUi.active : null));
   const closeSearch = () => { setSAct(null); searchUi.active = null; };
+  // نتيجة البحث تُعرض في هذه الصفحة فقط ولا تبقى بعد الخروج منها
+  useEffect(() => { searchUi.active = null; }, []);
+  // رابط مشاركة: يُفتح اللقاء على الثانية المحددة، ويبدأ منها عند الضغط على التشغيل
+  const [, bumpShare] = useState(0);
+  useEffect(() => {
+    if (fast || SHARE_OPEN.id !== id) return;
+    const sec = SHARE_OPEN.sec;
+    SHARE_OPEN.id = null;
+    openAtSec(player, id, sec);
+    bumpShare(x => x + 1);
+  }, [id]);
 
   // الضغط على وقت في تعليق أو ملاحظة: الانتقال إلى تلك اللحظة وتشغيلها
   const jumpTo = (sec) => {
@@ -3843,6 +3899,9 @@ function LecturePage({ id, variant, player }) {
               </button>`
             : html`<span className="tool-btn sil-chip loading" aria-label=${t('pleaseWait')}><${Icon} name="cut" size=${15} /><span className="spinner small"></span></span>`)
           : null}
+          ${!fast && html`<button className="tool-btn" onClick=${() => shareLecture(id, time)} aria-label=${t('share')} title=${t('share')}>
+            <${Icon} name="share" size=${17} />
+          </button>`}
           <${OfflineControl} id=${id} variant=${variant} />
           <button className="tool-btn" disabled=${!next} onClick=${() => next && go(lectureHash(next, variant))} aria-label=${t('nextLecture')}>
             <${Icon} name="toLeft" size=${17} />
@@ -3862,7 +3921,7 @@ function LecturePage({ id, variant, player }) {
         ${!fast && html`<${LectureInfoBox} lid=${id} maxSec=${lec.normal} onTime=${jumpTo} />`}
       </div>
     </div>
-    ${sAct && html`<${SearchHitCard} act=${sAct} onJump=${(i) => { const a2 = Object.assign({}, sAct, { i }); searchUi.active = a2; setSAct(a2); jumpTo(a2.hits[i].sec); }}
+    ${sAct && html`<${SearchHitCard} act=${sAct} onJump=${(i) => { const a2 = Object.assign({}, sAct, { i }); setSAct(a2); jumpTo(a2.hits[i].sec); }}
       onClose=${closeSearch} />`}
     ${balCfg && html`<${BalanceCard} lid=${id} stage=${balAt} view=${balV} />`}
     ${fast ? html`<${NotesBox} id=${id} getTime=${getTime} onTime=${jumpTo} readOnly=${true} />`

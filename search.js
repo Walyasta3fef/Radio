@@ -257,16 +257,12 @@ const search = (() => {
   }
 
   // عمليات البحث السابقة على هذا الجهاز فقط
-  const recent = () => (storage.getJSON(SEARCH_RECENT_KEY) || []).filter(x => typeof x === 'string');
-  function addRecent(q) {
-    q = String(q || '').trim().replace(/\s+/g, ' ').slice(0, 60);
-    if (srNormalize(q).length < 2) return;
-    const qn = srNormalize(q);
-    storage.setJSON(SEARCH_RECENT_KEY, [q, ...recent().filter(x => srNormalize(x) !== qn)].slice(0, SEARCH_RECENT_MAX));
-    emit();
-  }
-  function removeRecent(q) { storage.setJSON(SEARCH_RECENT_KEY, recent().filter(x => x !== q)); emit(); }
-  function clearRecent() { storage.setJSON(SEARCH_RECENT_KEY, []); emit(); }
+  // لا يُحفظ أي نص يكتبه المستخدم: كانت آخر عمليات البحث تُحفظ على الجهاز، فتُمسح إن وُجدت
+  try { localStorage.removeItem(SEARCH_RECENT_KEY); } catch (e) {}
+  const recent = () => [];
+  function addRecent() {}
+  function removeRecent() {}
+  function clearRecent() {}
 
   return {
     load, run, recent, addRecent, removeRecent, clearRecent,
