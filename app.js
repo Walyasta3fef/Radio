@@ -1270,6 +1270,7 @@ const ICON_PATHS = {
   chevUp: html`<path d="M6 15l6-6 6 6"></path>`,
   chevDown: html`<path d="M6 9l6 6 6-6"></path>`,
   infoCircle: html`<g><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5M12 8h.01"></path></g>`,
+  wifiOff: html`<g><path d="M2 2l20 20"></path><path d="M8.5 16.5a5 5 0 0 1 7 0"></path><path d="M5 12.9a10 10 0 0 1 5.2-2.8"></path><path d="M14 10.2a10 10 0 0 1 5 2.7"></path><path d="M12 20h.01"></path></g>`,
   back: html`<path d="M9 6l6 6-6 6"></path>`,
   home: html`<g><path d="M4 10.5L12 4l8 6.5V20a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z"></path></g>`,
   book: html`<g><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"></path><path d="M4 19V5"></path><path d="M9 7h6"></path></g>`,
@@ -2609,6 +2610,7 @@ function HomePage({ player, users }) {
     <header className="hero">
       <h1>${t('appName')}</h1>
     </header>
+    <${SearchBar} />
 
     ${showIntro && html`<div className="modal-back" role="presentation">
       <div className="modal intro" role="dialog" aria-modal="true" aria-labelledby="intro-title">
@@ -2783,7 +2785,9 @@ function OfflineControl({ id, variant }) {
 // البحث في كلام اللقاءات (صفحة كاملة)
 // يُحفظ النص المكتوب ونتائجه المفتوحة، فيرجع المستمع من اللقاء إلى النتائج نفسها
 // =====================
-const searchUi = { q: '', open: {}, active: null };
+// sq: آخر نص أُرسل للبحث، sem: نتائج البحث بالمعنى له، note: سبب عرض نتائج الكلمات بدل المعنى (offline | fail)
+// full: الدقائق المفتوحة كاملة، focus: فتح الصفحة من شريط البحث فتظهر لوحة المفاتيح
+const searchUi = { q: '', open: {}, active: null, sq: '', sem: null, note: null, full: {}, focus: false };
 const SEARCH_SHOWN = 2;    // نتائج كل لقاء الظاهرة قبل «عرض المزيد»
 
 const placesText = (n) => t(n === 1 ? 'searchPlacesOne' : n === 2 ? 'searchPlacesTwo' : n <= 10 ? 'searchPlacesFew' : 'searchPlacesMany', { n });
@@ -2830,78 +2834,118 @@ function useSearchVersion() {
 function SearchPage({ player }) {
   useSearchVersion();
   useProgressVersion();
+  const online = useOnline();
   const [q, setQ] = useState(searchUi.q);
   const [dq, setDq] = useState(searchUi.q);
+  const [sq, setSq] = useState(searchUi.sq);
+  const [sem, setSem] = useState(searchUi.sem);
+  const [note, setNote] = useState(searchUi.note);
+  const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(searchUi.open);
+  const [full, setFull] = useState(searchUi.full);
   const inputRef = useRef(null);
+  const reqRef = useRef(0);
   const st = search.state;
 
+  // فهرس الكلمات يُجهَّز دائمًا، فيكون جاهزًا عند انقطاع الإنترنت
   useEffect(() => { search.load(); }, []);
-  // الكتابة لأول مرة: لوحة المفاتيح تظهر مباشرة. والرجوع إلى نتائج سابقة: تبقى مخفية
-  useEffect(() => { if (!searchUi.q && inputRef.current) inputRef.current.focus(); }, []);
+  // الكتابة لأول مرة أو الدخول من شريط البحث: لوحة المفاتيح تظهر مباشرة. والرجوع إلى نتائج سابقة: تبقى مخفية
+  useEffect(() => {
+    if ((!searchUi.q || searchUi.focus) && inputRef.current) inputRef.current.focus();
+    searchUi.focus = false;
+  }, []);
   useEffect(() => {
     searchUi.q = q;
     const id = setTimeout(() => setDq(q), 200);
     return () => clearTimeout(id);
   }, [q]);
-  const res = useMemo(() => (st === 'ready' ? search.run(dq) : null), [dq, st]);
-  // نص جديد: تُطوى نتائج كل لقاء من جديد
-  useEffect(() => { if (dq !== searchUi.dq) { searchUi.dq = dq; searchUi.open = {}; setOpen({}); } }, [dq]);
 
-  const pick = (text) => { setQ(text); setDq(text); };
+  // بلا إنترنت: البحث بالكلمات أثناء الكتابة. ومع الإنترنت: البحث بالمعنى عند الضغط على زر البحث
+  const kwQuery = online ? (note ? sq : '') : dq;
+  const res = useMemo(() => (st === 'ready' && kwQuery ? search.run(kwQuery) : null), [kwQuery, st]);
+  useEffect(() => { if (kwQuery !== searchUi.dq) { searchUi.dq = kwQuery; searchUi.open = {}; setOpen({}); } }, [kwQuery]);
+
+  const remember = (patch) => Object.assign(searchUi, patch);
+  const run = (text) => {
+    text = String(text || '').trim();
+    if (srNormalize(text).replace(/ /g, '').length < 2) return;
+    search.addRecent(text);
+    const id = ++reqRef.current;
+    setSq(text); setFull({}); remember({ sq: text, full: {} });
+    if (navigator.onLine === false) { setSem(null); setNote('offline'); remember({ sem: null, note: 'offline' }); return; }
+    setBusy(true);
+    semantic.query(text)
+      .then(r => {
+        if (id !== reqRef.current) return;
+        if (!r.results.length) throw { kind: 'error' };
+        const s2 = { q: text, results: r.results };
+        setSem(s2); setNote(null); remember({ sem: s2, note: null });
+      })
+      .catch(e => {
+        if (id !== reqRef.current) return;
+        const n = e && e.kind === 'offline' ? 'offline' : 'fail';
+        setSem(null); setNote(n); remember({ sem: null, note: n });
+      })
+      .finally(() => { if (id === reqRef.current) setBusy(false); });
+  };
+  const pick = (text) => { setQ(text); setDq(text); run(text); if (inputRef.current) inputRef.current.blur(); };
   const submit = (e) => {
     e.preventDefault();
     if (inputRef.current) inputRef.current.blur();
-    search.addRecent(q);
+    if (online) run(q); else search.addRecent(q);
   };
   const clear = () => { setQ(''); setDq(''); if (inputRef.current) inputRef.current.focus(); };
   const expand = (lid) => { const o = Object.assign({}, open, { [lid]: true }); searchUi.open = o; setOpen(o); };
+  const toggleFull = (key) => { const f = Object.assign({}, full, { [key]: !full[key] }); searchUi.full = f; setFull(f); };
   const openHit = (group, hit) => {
-    search.addRecent(q);
-    searchUi.active = { q: q.trim(), lid: group.lid, hits: group.hits, i: group.hits.indexOf(hit) };
+    search.addRecent(kwQuery);
+    searchUi.active = { q: kwQuery.trim(), lid: group.lid, hits: group.hits, i: group.hits.indexOf(hit) };
     playAtSec(player, group.lid, hit.sec);
     go('#/lecture/' + group.lid);
   };
+  const openSem = (r) => {
+    const quote = r.quotes.join(' … ');
+    searchUi.active = { q: sq, lid: r.lid, i: 0, hits: [{ minute: r.minute - 1, sec: r.sec, snip: { text: quote, marks: [], pre: false, post: false } }] };
+    playAtSec(player, r.lid, r.sec);
+    go('#/lecture/' + r.lid);
+  };
 
   const recent = search.recent();
-  const empty = !q.trim();
-  const suggest = t('searchSuggest').split('|');
+  const typed = q.trim();
+  const shown = online ? sq : typed;                 // النص الذي تُعرض نتائجه الآن
+  const waiting = online && typed !== sq && !busy;    // نص جديد لم يُرسل بعد
+  const harm = !!typed && !waiting && srIsHarm(shown);
 
-  let body;
-  if (empty) {
-    body = html`<div className="srch-home">
-      ${recent.length > 0 && html`<section className="srch-sec">
-        <h3>${t('searchRecent')} <button className="srch-link" onClick=${() => search.clearRecent()}>${t('searchClearAll')}</button></h3>
-        <ul className="srch-hist">
-          ${recent.map(r => html`<li key=${r}>
-            <button className="srch-hist-main" onClick=${() => pick(r)}><${Icon} name="clock" size=${17} /><span>${r}</span></button>
-            <button className="srch-hist-x" onClick=${() => search.removeRecent(r)} aria-label=${t('delete') + ' ' + r}><${Icon} name="x" size=${15} /></button>
-          </li>`)}
-        </ul>
-      </section>`}
-      <section className="srch-sec">
-        <h3>${t('searchTry')}</h3>
-        <div className="srch-chips">${suggest.map(s => html`<button key=${s} onClick=${() => pick(s)}>${s}</button>`)}</div>
-      </section>
-      <p className="srch-note"><${Icon} name="infoCircle" size=${14} /><span>${t('searchNote')}</span></p>
-    </div>`;
-  } else if (st !== 'ready') {
-    body = st === 'loading' || st === 'idle'
-      ? html`<p className="srch-state"><span className="spinner small"></span>${!search.everReady && html`<span>${t('searchLoading')}</span>`}</p>`
-      : html`<p className="srch-state">${t('searchNeedNet')}</p>`;
-  } else if (!res) {
-    body = null;
-  } else if (!res.places) {
-    body = html`<p className="srch-state">${t('searchNone', { q: q.trim() })}</p>`;
-  } else {
-    body = html`<div className="srch-res">
+  const home = html`<div className="srch-home">
+    ${recent.length > 0 && html`<section className="srch-sec">
+      <h3>${t('searchRecent')} <button className="srch-link" onClick=${() => search.clearRecent()}>${t('searchClearAll')}</button></h3>
+      <ul className="srch-hist">
+        ${recent.map(r => html`<li key=${r}>
+          <button className="srch-hist-main" onClick=${() => pick(r)}><${Icon} name="clock" size=${17} /><span>${r}</span></button>
+          <button className="srch-hist-x" onClick=${() => search.removeRecent(r)} aria-label=${t('delete') + ' ' + r}><${Icon} name="x" size=${15} /></button>
+        </li>`)}
+      </ul>
+    </section>`}
+    <p className="srch-note"><${Icon} name="infoCircle" size=${14} /><span>${t('semNote')}</span></p>
+  </div>`;
+
+  // نتائج الكلمات (بلا إنترنت أو عند تعذّر البحث بالمعنى)
+  const keywordBody = () => {
+    if (st !== 'ready') {
+      return st === 'loading' || st === 'idle'
+        ? html`<p className="srch-state"><span className="spinner small"></span>${!search.everReady && html`<span>${t('searchLoading')}</span>`}</p>`
+        : html`<p className="srch-state">${t('searchNeedNet')}</p>`;
+    }
+    if (!res) return null;
+    if (!res.places) return html`<p className="srch-state">${t('searchNone', { q: kwQuery.trim() })}</p>`;
+    return html`<div className="srch-res">
       <p className="srch-count">${t('searchCount', { places: placesText(res.places), lectures: lecturesText(res.lectures) })}</p>
       ${res.groups.map(g => {
         const all = open[g.lid] || g.hits.length <= SEARCH_SHOWN + 1;
-        const shown = all ? g.hits : g.hits.slice(0, SEARCH_SHOWN);
+        const list = all ? g.hits : g.hits.slice(0, SEARCH_SHOWN);
         return html`<div className="sr-group" key=${g.lid}>
           <div className="sr-head"><b>${LECTURE_BY_ID[g.lid].title}</b><i>${g.hits.length}</i></div>
-          ${shown.map(h => html`<button className="sr-row" key=${h.minute} onClick=${() => openHit(g, h)}>
+          ${list.map(h => html`<button className="sr-row" key=${h.minute} onClick=${() => openHit(g, h)}>
             <span className="sr-time"><${Icon} name="play" size=${10} /><bdi dir="ltr">${fmtTime(h.sec)}</bdi></span>
             <span className="sr-body">
               <span className="sr-txt"><${SearchSnippet} snip=${h.snip} /></span>
@@ -2912,6 +2956,41 @@ function SearchPage({ player }) {
         </div>`;
       })}
     </div>`;
+  };
+
+  let body;
+  if (!typed || waiting) {
+    body = home;
+  } else if (busy) {
+    body = html`<p className="srch-state"><span className="spinner small"></span><span>${t('semLoading')}</span></p>`;
+  } else if (online && !note && sem && sem.q === sq) {
+    body = html`<div className="srch-home">
+      <h3 className="sem-h">${t('semHead')}</h3>
+      <div className="sem-list">
+        ${sem.results.map(r => {
+          const key = r.lid + ':' + r.minute;
+          const isFull = !!full[key];
+          return html`<div className="sem-card" key=${key}>
+            <div className="sem-lec">${LECTURE_BY_ID[r.lid].title} · ${t('semMinute', { m: r.minute })}</div>
+            ${isFull ? html`<p className="sem-q full"><${SemMarked} text=${r.text} quotes=${r.quotes} /></p>`
+              : html`<p className="sem-q">«${r.quotes.join(' … ')}»</p>`}
+            <div className="sem-act">
+              <button className="sem-play" onClick=${() => openSem(r)}><${Icon} name="play" size=${11} />${t('semPlay', { m: r.minute })}</button>
+              <button className="sem-more" onClick=${() => toggleFull(key)} aria-expanded=${isFull}>
+                ${isFull ? t('semLess') : t('semFull')}<${Icon} name=${isFull ? 'chevUp' : 'chevDown'} size=${15} />
+              </button>
+            </div>
+          </div>`;
+        })}
+      </div>
+      <p className="srch-note"><${Icon} name="infoCircle" size=${14} /><span>${t('semNote')}</span></p>
+    </div>`;
+  } else {
+    const why = !online || note === 'offline' ? 'semOffline' : 'semFail';
+    body = html`<${React.Fragment}>
+      <p className="sem-off"><${Icon} name=${why === 'semOffline' ? 'wifiOff' : 'infoCircle'} size=${15} /><span>${t(why)}</span></p>
+      ${keywordBody()}
+    <//>`;
   }
 
   return html`<div className="page search-page">
@@ -2921,12 +3000,37 @@ function SearchPage({ player }) {
         <${Icon} name="search" size=${18} />
         <input ref=${inputRef} type="search" value=${q} onChange=${e => setQ(e.target.value)}
           placeholder=${t('searchPlaceholder')} aria-label=${t('searchBtn')} enterKeyHint="search"
-          autoComplete="off" autoCorrect="off" spellCheck=${false} maxLength=${60} />
+          autoComplete="off" autoCorrect="off" spellCheck=${false} maxLength=${120} />
         ${q && html`<button type="button" className="srch-clear" onClick=${clear} aria-label=${t('searchClear')}><${Icon} name="x" size=${13} /></button>`}
       </form>
     </div>
+    ${harm && html`<div className="sem-help" role="note"><${Icon} name="heart" size=${18} /><span>${t('semHelp')}</span></div>`}
     ${body}
   </div>`;
+}
+
+// نص الدقيقة كاملًا مع تلوين الجملتين المختارتين
+function SemMarked({ text, quotes }) {
+  const spots = [];
+  quotes.forEach(qt => { const a = text.indexOf(qt); if (a >= 0) spots.push([a, a + qt.length]); });
+  spots.sort((x, y) => x[0] - y[0]);
+  const parts = [];
+  let at = 0;
+  spots.forEach(([a, b], i) => {
+    if (a < at) return;
+    if (a > at) parts.push(text.slice(at, a));
+    parts.push(html`<mark key=${i}>${text.slice(a, b)}</mark>`);
+    at = b;
+  });
+  parts.push(text.slice(at));
+  return html`<${React.Fragment}>${parts}<//>`;
+}
+
+// شريط البحث في الصفحة الرئيسية وصفحة الكورس: يفتح صفحة البحث ولوحة المفاتيح ظاهرة
+function SearchBar() {
+  return html`<button className="home-search" onClick=${() => { searchUi.focus = true; go('#/search'); }} aria-label=${t('searchBtn')}>
+    <${Icon} name="search" size=${20} /><span>${t('searchPlaceholder')}</span>
+  </button>`;
 }
 
 // بطاقة البحث في صفحة اللقاء: الكلمة، ورقم النتيجة، والتنقل بين مواضعها في هذا اللقاء
@@ -3005,13 +3109,13 @@ function CoursePage({ player, users }) {
     <div className="topbar">
       <div className="top-icons">
         <${RecentButton} onOpen=${() => setRecentOpen(true)} />
-        <button className="top-cmt" onClick=${() => go('#/search')} aria-label=${t('searchBtn')}><${Icon} name="search" size=${18} /></button>
       </div>
       <div className="top-left">
         <${NameChip} />
         <${OnlineBadge} users=${users} />
       </div>
     </div>
+    <${SearchBar} />
 
     <div className="panel summary tint-course sum-compact">
       <div className="sum-row">

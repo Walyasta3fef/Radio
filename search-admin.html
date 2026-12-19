@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>بناء الفهرس</title>
+<style>
+  @font-face { font-family: Tajawal; src: url(fonts/tajawal-arabic-500-normal.woff2) format('woff2'); font-weight: 500; }
+  @font-face { font-family: Tajawal; src: url(fonts/tajawal-arabic-800-normal.woff2) format('woff2'); font-weight: 800; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px;
+    background: #0d1714; color: #e8efe9; font-family: Tajawal, system-ui, sans-serif; font-weight: 500; }
+  .box { width: 100%; max-width: 360px; display: flex; flex-direction: column; gap: 14px; }
+  label { font-size: 14px; color: #a9b8ad; }
+  input { width: 100%; height: 48px; padding: 0 14px; border-radius: 14px; border: 1.5px solid #3e5a45; background: #18241f; color: inherit; font: inherit; font-size: 16px; }
+  button { height: 50px; border: 0; border-radius: 14px; background: #a8cc9c; color: #10201a; font: inherit; font-weight: 800; font-size: 16px; }
+  button:disabled { opacity: .55; }
+  .bar { height: 8px; border-radius: 4px; background: #18241f; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; background: #a8cc9c; transition: width .3s; }
+  #msg { white-space: pre-line; direction: rtl; min-height: 24px; font-size: 15px; line-height: 1.7; text-align: center; }
+  #msg.err { color: #f0a58f; }
+  #msg.ok { color: #a8cc9c; font-weight: 800; }
+</style>
+</head>
+<body>
+<div class="box">
+  <label for="pass">كلمة المرور</label>
+  <input id="pass" type="password" autocomplete="current-password">
+  <button id="go">بناء الفهرس</button>
+  <div class="bar" hidden><i></i></div>
+  <p id="msg" role="status"></p>
+</div>
+<script>
+// صفحة لصاحب الموقع فقط: تبني فهرس البحث بالمعنى في خادم Cloudflare من ملف semantic-data.json
+// تبني اللقاءات الجديدة أو المتغيرة فقط، وإن انقطعت فالضغط مرة أخرى يكمل من حيث توقفت
+const API = 'https://walyastaafef-search.ka-abdullah1133.workers.dev';
+const T = {
+  progress: 'تمّ {done} من {total} دقيقة',
+  done: 'اكتمل بناء الفهرس',
+  wrong: 'كلمة المرور غير صحيحة',
+  failed: 'تعذّر الإكمال، اضغط «بناء الفهرس» مرة أخرى للمتابعة من حيث توقف.',
+};
+const $ = (id) => document.getElementById(id);
+const say = (text, cls) => { $('msg').textContent = text; $('msg').className = cls || ''; };
+const bar = (done, total) => { document.querySelector('.bar').hidden = false; document.querySelector('.bar i').style.width = (total ? done / total * 100 : 0) + '%'; };
+
+async function post(path, body) {
+  const r = await fetch(API + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) throw { wrong: true };
+  if (!r.ok) throw new Error((j.error || r.status) + (j.detail ? ': ' + j.detail : ''));
+  return j;
+}
+
+async function build() {
+  const pass = $('pass').value;
+  if (!pass) { $('pass').focus(); return; }
+  $('go').disabled = true;
+  say('');
+  try {
+    const data = await (await fetch('semantic-data.json', { cache: 'no-cache' })).json();
+    const ids = Object.keys(data.lectures);
+    const st = await post('/admin/status', { pass });
+    const total = ids.reduce((n, id) => n + data.lectures[id].m.length, 0);
+    let done = ids.filter(id => st.done[id] === data.lectures[id].h).reduce((n, id) => n + data.lectures[id].m.length, 0);
+    const todo = ids.filter(id => st.done[id] !== data.lectures[id].h);
+    const show = () => { bar(done, total); say(T.progress.replace('{done}', done).replace('{total}', total)); };
+    show();
+    for (const id of todo) {
+      const L = data.lectures[id];
+      await post('/admin/lecture', { pass, lec: id, h: L.h, mins: L.m });
+      done += L.m.length;
+      show();
+    }
+    if (todo.length || st.ver == null || JSON.stringify(st.lecs) !== JSON.stringify(ids)) await post('/admin/finish', { pass, lecs: ids });
+    bar(total, total);
+    say(T.done, 'ok');
+  } catch (e) {
+    if (e && e.wrong) say(T.wrong, 'err');
+    else { say(T.failed + '\n' + String((e && e.message) || e), 'err'); console.error(e); }
+  } finally {
+    $('go').disabled = false;
+  }
+}
+$('go').addEventListener('click', build);
+$('pass').addEventListener('keydown', (e) => { if (e.key === 'Enter') build(); });
+</script>
+</body>
+</html>

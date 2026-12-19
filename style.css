@@ -1659,3 +1659,39 @@ button:active:not(:disabled) { scale: var(--press, .95); }
 .sq-x { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; color: var(--faint); flex-shrink: 0; }
 .sq-txt { font-size: 14px; line-height: 1.8; }
 .sb-mark-q { background: var(--radio); opacity: 1; border-radius: 2px; width: 4px; height: 10px; margin-inline-start: -2px; top: -2px; }
+
+/* ===================== البحث بالمعنى ===================== */
+.home-search { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 50px; padding: 8px 16px; margin: 4px 0 16px; border-radius: 999px;
+  background: var(--surface-2); border: 1.5px solid var(--course-line); color: var(--muted); font-size: 15.5px; text-align: right; box-shadow: 0 4px 14px rgba(0, 0, 0, .25); }
+.home-search svg { color: var(--course); flex-shrink: 0; }
+.home-search span { flex: 1; color: var(--faint); }
+.home-search:active { transform: scale(.99); }
+.course > .home-search { margin-top: 2px; }
+.search-page .srch-home { gap: 12px; }
+.sem-h { font-size: 13px; font-weight: 700; color: var(--muted); margin: 2px 2px -2px; }
+.sem-list { display: flex; flex-direction: column; gap: 10px; }
+.sem-card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.sem-lec { font-size: 12px; font-weight: 700; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sem-q { font-size: 14.5px; line-height: 1.85; color: var(--text); border-inline-start: 3px solid var(--course-line); padding-inline-start: 10px; }
+.sem-q.full { color: var(--muted); font-size: 14px; }
+.sem-q mark { background: rgba(var(--radio-rgb), .16); color: var(--text); border-radius: 4px; padding: 0 2px; font-weight: 600; }
+.sem-act { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 2px; }
+.sem-play { display: inline-flex; align-items: center; gap: 7px; padding: 7px 13px 7px 14px; border-radius: 999px; background: var(--course-soft); color: var(--course); font-size: 13px; font-weight: 800; }
+.sem-more { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; font-weight: 700; color: var(--muted); padding: 6px 2px; }
+.sem-help { display: flex; gap: 10px; align-items: flex-start; background: rgba(var(--radio-rgb), .1); border: 1px solid rgba(var(--radio-rgb), .45); border-radius: 16px;
+  padding: 12px 14px; margin-bottom: 12px; font-size: 14px; line-height: 1.8; color: var(--text); font-weight: 600; }
+.sem-help svg { color: var(--radio); flex-shrink: 0; margin-top: 4px; }
+.sem-off { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.7; color: var(--muted); background: var(--surface); border: 1px solid var(--line);
+  border-radius: 12px; padding: 9px 12px; margin-bottom: 10px; }
+.sem-off svg { flex-shrink: 0; margin-top: 3px; color: var(--faint); }
+/* النص كاملًا على الشاشات الصغيرة، دون قطع */
+.home-search span { line-height: 1.5; }
+@media (max-width: 380px) {
+  .home-search { font-size: 14.5px; gap: 8px; padding: 8px 14px; }
+  .search-page .srch-field input::placeholder { font-size: 13.5px; }
+}
+@media (max-width: 340px) {
+  .home-search { font-size: 13.5px; }
+  .search-page .srch-field { padding: 0 10px; gap: 6px; }
+  .search-page .srch-field input::placeholder { font-size: 12.5px; }
+}

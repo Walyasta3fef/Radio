@@ -9,6 +9,9 @@ const SEARCH_READY_KEY = 'afaf_search_ready';
 const SEARCH_RECENT_KEY = 'afaf_search_recent_v1';
 const SEARCH_RECENT_MAX = 8;
 const SEARCH_LEAD = 6;   // يبدأ التشغيل قبل الموضع المقدَّر للكلمة بهذه الثواني
+const SEARCH_ANY_MAX = 30;   // أقصى عدد للنتائج في البحث بأي كلمة من الجملة
+// كلمات شائعة لا يُبحث بها وحدها (بعد توحيد الكتابة)
+const SR_STOP = new Set(('انا انت انتي احنا انتو هو هي هم ده دي دا دول كده كدا خلاص لازم طالما عايز عاوز عايزه مش ما في من علي الي اللي او يعني بس كان كانت ليه ازاي ايه طيب لو لما مع عن ان الا اني انه انها وانا لكن بعد قبل كل حاجه حد اقدر ممكن تمام اوكي هل اي هذا هذه ذلك التي الذي').split(' '));
 
 // توحيد الكتابة: بلا تشكيل ولا تطويل، والهمزات والتاء المربوطة والألف المقصورة بصورة واحدة،
 // وكل ما ليس حرفًا أو رقمًا مسافة. يعيد النص الموحّد ومقابل كل حرف فيه في النص الأصلي
@@ -198,7 +201,42 @@ const search = (() => {
       forms = pickForms();
       if (forms.every(f => f.length)) { res = collect(fuzzyRanges); fuzzy = res.places > 0; }
     }
+    // جملة كاملة لا توجد كما هي: تُرتَّب الدقائق حسب عدد كلماتها الموجودة فيها
+    if (!res.places && toks.length > 1) res = anyWord(order, toks);
     return { q, groups: res.groups, places: res.places, lectures: res.groups.length, fuzzy };
+  }
+
+  // البحث بأي كلمة من الجملة: تُهمَل الكلمات الشائعة القصيرة، وتُرتَّب الدقائق حسب عدد الكلمات المختلفة
+  // الموجودة فيها ثم عدد مرات ورودها، ويُكتفى بأفضلها
+  function anyWord(order, toks) {
+    const words = [...new Set(toks.filter(tk => tk.length >= 3 && !SR_STOP.has(tk)))];
+    if (!words.length) return { groups: [], places: 0 };
+    const need = Math.min(2, words.length);
+    const found = [];
+    order.forEach(lid => {
+      docs[lid].forEach((row, minute) => {
+        if (!row.n) return;
+        let kinds = 0, count = 0;
+        const ranges = [];
+        words.forEach(w => {
+          let at = row.n.indexOf(w), hit = false;
+          while (at >= 0) { hit = true; count++; ranges.push([at, at + w.length]); at = row.n.indexOf(w, at + w.length); }
+          if (hit) kinds++;
+        });
+        if (kinds < need) return;
+        ranges.sort((a, b) => a[0] - b[0]);
+        found.push({ lid, minute, score: kinds * 1000 + count, ranges, row });
+      });
+    });
+    found.sort((a, b) => b.score - a.score);
+    const groups = [];
+    const byLid = {};
+    found.slice(0, SEARCH_ANY_MAX).forEach(f => {
+      let g = byLid[f.lid];
+      if (!g) { g = byLid[f.lid] = { lid: f.lid, hits: [] }; groups.push(g); }
+      g.hits.push({ minute: f.minute, sec: secOf(f.lid, f.minute, f.row, f.ranges[0][0]), snip: snippet(f.row, f.ranges) });
+    });
+    return { groups, places: Math.min(found.length, SEARCH_ANY_MAX) };
   }
 
   // عمليات البحث السابقة على هذا الجهاز فقط
@@ -221,3 +259,41 @@ const search = (() => {
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
   };
 })();
+
+// =====================
+// البحث بالمعنى: الخادم يحوّل النص إلى متجه ويعيد أقرب 5 دقائق، ومن كل دقيقة أقرب جملتين.
+// يعمل مع الإنترنت فقط؛ وعند انقطاعه أو تعذّره تعرض صفحة البحث نتائج البحث بالكلمات
+// =====================
+const SEM_URL = 'https://walyastaafef-search.ka-abdullah1133.workers.dev/search';
+const SEM_TIMEOUT = 15000;
+
+const semantic = {
+  // يعيد { results } أو يرمي خطأ فيه kind: offline | busy | error
+  query(q) {
+    if (navigator.onLine === false) return Promise.reject({ kind: 'offline' });
+    const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = setTimeout(() => ctl && ctl.abort(), SEM_TIMEOUT);
+    return fetch(SEM_URL + '?q=' + encodeURIComponent(q), { signal: ctl ? ctl.signal : undefined, cache: 'no-store' })
+      .then(r => r.json().catch(() => ({})).then(j => {
+        if (r.status === 429) throw { kind: 'busy' };
+        if (!r.ok || !Array.isArray(j.r)) throw { kind: 'error' };
+        return {
+          results: j.r.filter(x => x && LECTURE_BY_ID[x.l] && x.m > 0).map(x => ({
+            lid: x.l, minute: x.m, quotes: (x.q || []).map(String), text: String(x.t || ''),
+            sec: Math.min(LECTURE_BY_ID[x.l].normal - 1, (x.m - 1) * 60),
+          })),
+        };
+      }))
+      .catch(e => { throw (e && e.kind) ? e : { kind: navigator.onLine === false ? 'offline' : 'error' }; })
+      .finally(() => clearTimeout(timer));
+  },
+};
+
+// هل النص عن إيذاء النفس أو تمني الموت؟ عبارات صريحة فقط، فلا يظهر سطر المساعدة لمجرد «كرهت نفسي» أو «زهقت»
+const SR_HARM = [
+  'انتحر', 'انتحار', 'اموت نفسي', 'اقتل نفسي', 'اموت روحي', 'اقتل روحي', 'مش عايز اعيش', 'مش عاوز اعيش', 'مش عايز اكمل حياتي',
+  'عايز اموت', 'عاوز اموت', 'نفسي اموت', 'اتمني الموت', 'اتمني اموت', 'نفسي في الموت', 'اذي نفسي', 'اوذي نفسي', 'ايذاء نفسي',
+  'ايذاء النفس', 'اجرح نفسي', 'انهي حياتي', 'اخلص من حياتي', 'اخلص علي نفسي', 'اموت واستريح', 'الموت احسن', 'الموت ارحم',
+  'ارمي نفسي', 'اشنق نفسي', 'مش عايز اصحي', 'ياريتني اموت', 'يا ريتني اموت', 'اريد ان اموت', 'لا اريد ان اعيش',
+].map(x => srNormalize(x));
+const srIsHarm = (q) => { const n = ' ' + srNormalize(q || '') + ' '; return SR_HARM.some(p => n.includes(p)); };
