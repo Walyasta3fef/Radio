@@ -21,6 +21,9 @@ const PICK = 2;              // الجمل المختارة من كل دقيقة
 const AI_BATCH = 20;         // نصوص في كل طلب للنموذج
 const HOUR_LIMIT = 100;      // حماية خفية من البرامج الآلية: بحث في الساعة من الجهاز الواحد
 const ADMIN_FAILS = 10;      // محاولات كلمة مرور خاطئة في الساعة
+const CLIP_MIN = 2;          // «استمع للكل»: طول المقطع بالدقائق، من دقيقتين
+const CLIP_MAX = 5;          // إلى خمس دقائق
+const CLIP_KEEP = 0.88;      // يمتد المقطع ما دامت الدقيقة التالية قريبة من السؤال بنسبة لا تقل عن هذا من قرب دقيقة البداية
 const LOG_DAYS = 90;         // سجل أسئلة البحث: يُمسح ما مضى عليه أكثر من 90 يومًا
 const LOG_LIST_MAX = 500;    // أقصى عدد يُعرض في صفحة المديرين
 const FB_PROJECT = 'walyast3fef';
@@ -226,6 +229,7 @@ async function loadIndex(env) {
     mem.vec = new Int8Array(buf);
     mem.texts.clear();
     mem.meta = meta;
+    mem.rowOf = new Map(meta.ids.map(([l, m], r) => [l + ':' + m, r]));
   }
   mem.at = now;
   return mem.meta;
@@ -250,13 +254,15 @@ async function handleSearch(req, env, ctx) {
   const [qv] = await embed(env, [q]);
   const dim = meta.dim, n = meta.ids.length, vec = mem.vec, sc = meta.sc;
 
-  // أقرب POOL دقيقة بالمتجهات
+  // أقرب POOL دقيقة بالمتجهات، ويُحفظ قرب كل دقيقة لحساب طول المقطع
   const best = [];
+  const all_s = new Float32Array(n);
   for (let r = 0; r < n; r++) {
     let s = 0;
     const off = r * dim;
     for (let i = 0; i < dim; i++) s += qv[i] * vec[off + i];
     s *= sc[r];
+    all_s[r] = s;
     if (best.length < POOL || s > best[best.length - 1].s) {
       best.push({ r, s });
       best.sort((a, b) => b.s - a.s);
@@ -288,7 +294,17 @@ async function handleSearch(req, env, ctx) {
   try { const rk = await rerank(env, q, cands); order = rk.order; why = rk.why; }
   catch (e) { order = null; why = 'error: ' + String((e && e.message) || e).slice(0, 160); }
   const top = (order || cands.map((_, i) => i)).slice(0, TOP).map(i => cands[i]);
-  const results = top.map(c => ({ l: c.l, m: c.m, s: Math.round(c.s * 1000) / 1000, q: c.q, t: c.t }));
+  // نهاية المقطع: دقيقتان على الأقل، ويمتد حتى خمس ما دامت الدقائق التالية في الموضوع نفسه (قريبة من السؤال)
+  const clipEnd = (c) => {
+    let e = c.m + CLIP_MIN - 1;
+    for (let k = CLIP_MIN; k < CLIP_MAX; k++) {
+      const r = mem.rowOf ? mem.rowOf.get(c.l + ':' + (c.m + k)) : undefined;
+      if (r === undefined || all_s[r] < c.s * CLIP_KEEP) break;
+      e = c.m + k;
+    }
+    return e;
+  };
+  const results = top.map(c => ({ l: c.l, m: c.m, e: clipEnd(c), s: Math.round(c.s * 1000) / 1000, q: c.q, t: c.t }));
   const lg = env.LOG ? randomId() : null;
   if (lg) waitLater(ctx, logSearch(env, lg, q, results, !!order));
   return json(req, { r: results, rr: !!order, rrw: why, lg });
