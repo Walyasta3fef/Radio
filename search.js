@@ -296,6 +296,8 @@ const semantic = {
           results: j.r.filter(x => x && LECTURE_BY_ID[x.l] && x.m > 0).map(x => ({
             lid: x.l, minute: x.m, quotes: (x.q || []).map(String), text: String(x.t || ''),
             sec: Math.min(LECTURE_BY_ID[x.l].normal - 1, (x.m - 1) * 60),
+            // نهاية المقطع في «استمع للكل»: من الخادم، وإلا دقيقتان
+            end: Math.min(LECTURE_BY_ID[x.l].normal, (Math.max(x.m + 1, Number(x.e) || 0)) * 60),
           })),
         };
       }))

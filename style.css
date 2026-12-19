@@ -1715,3 +1715,10 @@ button:active:not(:disabled) { scale: var(--press, .95); }
 .slog-yes { color: var(--course); }
 .slog-res { font-size: 12px; color: var(--muted); margin-top: 4px; line-height: 1.7; }
 .srch-top .info-btn { flex: none; }
+/* «استمع للكل» وشريط التشغيل المتتابع */
+.sem-all { display: inline-flex; align-items: center; gap: 7px; margin: 0 0 10px; padding: 8px 16px; border-radius: 999px; background: var(--course-soft); color: var(--course); font-size: 14px; font-weight: 800; }
+.sem-queue { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 10px; padding: 6px 8px 6px 14px; border-radius: 999px; background: var(--course-soft); color: var(--course); font-size: 14px; font-weight: 800; }
+.sem-queue-at { display: inline-flex; align-items: center; gap: 7px; }
+.sem-next { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 999px; color: var(--course); }
+.sem-next:active { background: rgba(255,255,255,.06); }
+.sem-card.now { border-color: var(--course); box-shadow: 0 0 0 1px var(--course) inset; }

@@ -2886,6 +2886,85 @@ function shareLecture(lid, sec) {
   copyText(text + '\n' + url).then(() => flashToast(t('shareCopied')), () => {});
 }
 
+// =====================
+// «استمع للكل»: تشغيل نتائج البحث بالمعنى واحدة بعد الأخرى في المشغل نفسه.
+// كل مقطع من دقيقته إلى نهايته (2 إلى 5 دقائق)، مع خفوت قصير بين المقاطع.
+// ينتهي إن غيّر المستخدم اللقاء أو موضعه، أو فتح صفحة اللقاء ليكمل الاستماع
+// =====================
+const SEM_FADE_MS = 600;
+const semQueue = {
+  clips: [], i: -1, on: false, src: null, busy: false, startedAt: 0, listeners: new Set(),
+  notify() { this.listeners.forEach(fn => fn()); },
+  start(player, clips, src) {
+    if (!clips.length) return;
+    Object.assign(this, { clips, i: -1, on: true, src, busy: false });
+    this.go(player, 0, false);
+  },
+  stop() {
+    if (!this.on) return;
+    Object.assign(this, { on: false, busy: false, i: -1, clips: [], src: null });
+    this.notify();
+  },
+  go(player, i, fade) {
+    const play = () => {
+      if (!this.on) return;
+      if (i >= this.clips.length) { player.stop(); semFadeIn(player); this.stop(); return; }
+      this.i = i; this.startedAt = Date.now(); this.busy = false;
+      const c = this.clips[i];
+      playAtSec(player, c.lid, c.start);
+      semFadeIn(player);
+      this.notify();
+    };
+    if (fade) { this.busy = true; semFadeOut(player, play); } else play();
+  },
+  next(player) { if (this.on && !this.busy) this.go(player, this.i + 1, true); },
+};
+function semFadeOut(player, done) {
+  const a = player.audioRef && player.audioRef.current;
+  if (!a || IS_IOS || a.paused) { done(); return; }
+  const t0 = Date.now();
+  const id = setInterval(() => {
+    const k = Math.min(1, (Date.now() - t0) / SEM_FADE_MS);
+    try { a.volume = Math.max(0, 1 - k); } catch (e) {}
+    if (k >= 1) { clearInterval(id); done(); }
+  }, 40);
+}
+function semFadeIn(player) {
+  const a = player.audioRef && player.audioRef.current;
+  if (!a) return;
+  if (IS_IOS) return;
+  const t0 = Date.now();
+  try { a.volume = 0; } catch (e) {}
+  const id = setInterval(() => {
+    const k = Math.min(1, (Date.now() - t0) / SEM_FADE_MS);
+    try { a.volume = k; } catch (e) {}
+    if (k >= 1) clearInterval(id);
+  }, 40);
+}
+function useSemQueueVersion() {
+  const [, setV] = useState(0);
+  useEffect(() => { const fn = () => setV(v => v + 1); semQueue.listeners.add(fn); return () => semQueue.listeners.delete(fn); }, []);
+}
+// يراقب موضع التشغيل: عند نهاية المقطع ينتقل للتالي، وإن تدخّل المستخدم ينتهي التشغيل المتتابع
+function useSemQueueWatch(player, route) {
+  useEffect(() => {
+    if (!semQueue.on || semQueue.busy) return;
+    const c = semQueue.clips[semQueue.i];
+    if (!c) return;
+    if (route.page === 'lecture') { semQueue.stop(); return; }
+    if (Date.now() - semQueue.startedAt < 3000) return;
+    // مقطع ينتهي بنهاية اللقاء: المشغّل ينتقل وحده للقاء التالي، فيُعدّ ذلك نهاية المقطع لا تدخلًا من المستخدم
+    const atLecEnd = c.end >= LECTURE_BY_ID[c.lid].normal - 3;
+    if (player.mode !== 'lecture' || player.lectureId !== c.lid || player.variant !== 'normal') {
+      if (atLecEnd && player.mode === 'lecture') semQueue.next(player); else semQueue.stop();
+      return;
+    }
+    const t = player.currentTime;
+    if (t < c.start - 5 || t > c.end + 20) { semQueue.stop(); return; }
+    if (t >= c.end - 0.8) semQueue.next(player);
+  }, [player.currentTime, player.lectureId, player.mode, route.page]);
+}
+
 function useSearchVersion() {
   const [, setV] = useState(0);
   useEffect(() => search.subscribe(() => setV(v => v + 1)), []);
@@ -2914,8 +2993,6 @@ function SearchPage({ player }) {
   useEffect(() => {
     if ((!searchUi.q || searchUi.focus) && inputRef.current) inputRef.current.focus();
     searchUi.focus = false;
-    // الخصوصية: عند الخروج من البحث يُمسح كل ما كُتب، فلا يراه من يفتح الجهاز بعده
-    return () => Object.assign(searchUi, { q: '', dq: '', sq: '', sem: null, note: null, open: {}, full: {}, kwOpen: false });
   }, []);
   useEffect(() => {
     searchUi.q = q;
@@ -2929,6 +3006,8 @@ function SearchPage({ player }) {
   useEffect(() => { if (kwQuery !== searchUi.dq) { searchUi.dq = kwQuery; searchUi.open = {}; setOpen({}); } }, [kwQuery]);
   // تحت نتائج المعنى: نتائج الكلمات نفسها لنفس النص، مطويّة
   const semOn = online && !note && !!sem && sem.q === sq;
+  useSemQueueVersion();
+  const qOn = semQueue.on && semOn && semQueue.src === sem;
   const extra = useMemo(() => (semOn && st === 'ready' ? search.run(sq) : null), [semOn, sq, st]);
 
   const remember = (patch) => Object.assign(searchUi, patch);
@@ -2958,7 +3037,13 @@ function SearchPage({ player }) {
     if (inputRef.current) inputRef.current.blur();
     if (online) run(q);
   };
-  const clear = () => { setQ(''); setDq(''); if (inputRef.current) inputRef.current.focus(); };
+  // زر X: يمسح النص والنتائج. والنتائج لا تُحفظ إلا في ذاكرة الصفحة، فتختفي بإغلاق الموقع أو إعادة تحميله
+  const clear = () => {
+    setQ(''); setDq(''); setSq(''); setSem(null); setNote(null); setFull({}); setOpen({}); setKwOpen(false);
+    Object.assign(searchUi, { q: '', dq: '', sq: '', sem: null, note: null, open: {}, full: {}, kwOpen: false });
+    ++reqRef.current;
+    if (inputRef.current) inputRef.current.focus();
+  };
   const expand = (lid) => { const o = Object.assign({}, open, { [lid]: true }); searchUi.open = o; setOpen(o); };
   const toggleFull = (key) => { if (!full[key] && sem) semantic.opened(sem.lg); const f = Object.assign({}, full, { [key]: !full[key] }); searchUi.full = f; setFull(f); };
   const openHit = (group, hit, hq) => {
@@ -2966,12 +3051,16 @@ function SearchPage({ player }) {
     playAtSec(player, group.lid, hit.sec);
     go('#/lecture/' + group.lid);
   };
+  // التشغيل من نتيجة: يبقى المستخدم في صفحة البحث، ويعمل الصوت في المشغل الصغير
   const openSem = (r) => {
     if (sem) semantic.opened(sem.lg);
-    const quote = r.quotes.join(' … ');
-    searchUi.active = { q: sq, lid: r.lid, i: 0, hits: [{ minute: r.minute - 1, sec: r.sec, snip: { text: quote, marks: [], pre: false, post: false } }] };
+    semQueue.stop();
     playAtSec(player, r.lid, r.sec);
-    go('#/lecture/' + r.lid);
+  };
+  const playAll = () => {
+    if (!sem) return;
+    semantic.opened(sem.lg);
+    semQueue.start(player, sem.results.map(r => ({ lid: r.lid, start: r.sec, end: r.end })), sem);
   };
 
   const typed = q.trim();
@@ -3019,13 +3108,21 @@ function SearchPage({ player }) {
   } else if (semOn) {
     body = html`<div className="srch-home">
       <h3 className="sem-h">${t('semHead')}</h3>
+      ${qOn
+        ? html`<div className="sem-queue" role="status">
+            <span className="sem-queue-at"><${Icon} name="play" size=${11} />${t('semClip', { n: semQueue.i + 1, total: semQueue.clips.length })}</span>
+            <button className="sem-next" onClick=${() => semQueue.next(player)} aria-label=${t('semNext')} title=${t('semNext')}><${Icon} name="toLeft" size=${17} /></button>
+          </div>`
+        : html`<button className="sem-all" onClick=${playAll}><${Icon} name="play" size=${12} />${t('semAll')}</button>`}
       <div className="sem-list">
         ${sem.results.map(r => {
           const key = r.lid + ':' + r.minute;
           // الجملتان هما الدقيقة كلها تقريبًا: لا حاجة لزر «عرض الدقيقة كاملة»
           const whole = r.quotes.join(' ').length >= r.text.trim().length * 0.9;
           const isFull = !whole && !!full[key];
-          return html`<div className="sem-card" key=${key}>
+          const now = player.mode === 'lecture' && player.lectureId === r.lid && player.variant === 'normal'
+            && player.currentTime >= r.sec - 1 && player.currentTime < (qOn ? r.end : r.sec + 300);
+          return html`<div className=${'sem-card' + (now ? ' now' : '')} key=${key}>
             <div className="sem-lec">${LECTURE_BY_ID[r.lid].title} · ${t('semMinute', { m: r.minute })}</div>
             <button className="sem-share" onClick=${() => { if (sem) semantic.opened(sem.lg); shareLecture(r.lid, r.sec); }} aria-label=${t('share')} title=${t('share')}><${Icon} name="share" size=${16} /></button>
             ${isFull ? html`<p className="sem-q full"><${SemMarked} text=${r.text} quotes=${r.quotes} /></p>`
@@ -6004,6 +6101,7 @@ function App() {
   // مستوى الصوت يُضبط من أزرار الجهاز
   const player = usePlayer(1);
   mentionPlayer = player;
+  useSemQueueWatch(player, route);
   feedbackContext = {
     page: route.page, mode: player.mode || null, st: player.status || null, playing: !!player.isPlaying,
     // اللقاء المشغّل أو المفتوح، ونسخته (normal أو fast)
