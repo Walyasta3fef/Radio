@@ -1045,7 +1045,7 @@ function usePlayer(volume) {
   }, [isPlaying]);
 
   return {
-    audioRef, mode, lectureId, variant, isPlaying, status, live, shifted, currentTime, skipSil, setSkipSil,
+    audioRef, mode, lectureId, variant, isPlaying, status, live, shifted, currentTime, skipSil, setSkipSil, skipSilNow: applySkipSil,
     slowNet, hideSlowNet: () => setSlowNet(null),
     toggleRadio, goLive, toggleLecture, playLecture, seekLecture, skip, stop, retry,
   };
@@ -2815,7 +2815,11 @@ function SearchSnippet({ snip }) {
 }
 
 // تشغيل لقاء من ثانية معينة (من نتيجة بحث)
+// نتائج البحث تُفتح دائمًا مع «حذف السكتات» إن كان متاحًا في اللقاء ولم يُقفل،
+// دون تغيير اختيار المستخدم المحفوظ. الدقيقة لا تتغير لأن السكتات تُقفز في الملف نفسه
 function playAtSec(player, lid, sec) {
+  const sil = silences.available(lid) && !silenceLocked(lid);
+  if (sil) silences.load(lid);
   const mine = player.mode === 'lecture' && player.lectureId === lid && player.variant === 'normal';
   if (mine) {
     player.seekLecture(lid, sec);
@@ -2824,6 +2828,7 @@ function playAtSec(player, lid, sec) {
     progress.setPosition(lid, sec);
     player.playLecture(lid);
   }
+  if (sil && player.skipSilNow) player.skipSilNow(true);
 }
 
 function useSearchVersion() {
