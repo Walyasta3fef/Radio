@@ -3,10 +3,12 @@
 // يُجلب الأحدث من الإنترنت أولًا، والنسخة المحفوظة تُستخدم فقط عند انقطاع الاتصال
 // الملفات الصوتية وFirebase لا تُحفظ هنا، واللقاءات التي يحمّلها المستخدم في مخزن audio-* منفصل لا يُحذف عند التحديث
 // =====================
-const CACHE = 'shell-v101';
+const CACHE = 'shell-v102';
+// فهرس البحث في مخزن مستقل لا يُحذف عند تحديث الموقع، فيبقى البحث متاحًا دون إنترنت
+const DATA_CACHE = 'search-data';
 const SHELL = [
   './', 'index.html', 'style.css', 'i18n.js', 'data.js', 'radio.js', 'progress.js',
-  'notes.js', 'offline.js', 'silences.js', 'account.js', 'staff.js', 'comments.js', 'tazkiya.js', 'feedback.js', 'app.js', 'manifest.webmanifest', 'icon-192-v2.png', 'icon-512-v2.png', 'favicon-v2.ico',
+  'notes.js', 'offline.js', 'silences.js', 'search.js', 'account.js', 'staff.js', 'comments.js', 'tazkiya.js', 'feedback.js', 'app.js', 'manifest.webmanifest', 'icon-192-v2.png', 'icon-512-v2.png', 'favicon-v2.ico',
   'lib/react.production.min.js', 'lib/react-dom.production.min.js', 'lib/htm.umd.js',
   'lib/firebase-app-compat.js', 'lib/firebase-database-compat.js', 'lib/firebase-auth-compat.js',
   'fonts/tajawal-arabic-400-normal.woff2', 'fonts/tajawal-latin-400-normal.woff2', 'fonts/tajawal-arabic-500-normal.woff2', 'fonts/tajawal-latin-500-normal.woff2', 'fonts/tajawal-arabic-700-normal.woff2', 'fonts/tajawal-latin-700-normal.woff2', 'fonts/tajawal-arabic-800-normal.woff2', 'fonts/tajawal-latin-800-normal.woff2',
@@ -19,7 +21,7 @@ self.addEventListener('install', (e) => {
 
 self.addEventListener('activate', (e) => {
   e.waitUntil(
-    caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE && !k.startsWith('audio-')).map(k => caches.delete(k))))
+    caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE && k !== DATA_CACHE && !k.startsWith('audio-')).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -35,7 +37,7 @@ self.addEventListener('fetch', (e) => {
       .then(res => {
         if (res && res.ok) {
           const copy = res.clone();
-          caches.open(CACHE).then(c => c.put(req, copy)).catch(() => {});
+          caches.open(url.pathname.endsWith('/search-data.json') ? DATA_CACHE : CACHE).then(c => c.put(req, copy)).catch(() => {});
         }
         return res;
       })

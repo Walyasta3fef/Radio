@@ -265,6 +265,7 @@ function parseRoute() {
   if (h === '#/staff') return { page: 'staff' };
   if (h === '#/path') return { page: 'path' };
   if (h === '#/feedback') return { page: 'feedback' };
+  if (h === '#/search') return { page: 'search' };
   if (h === '#/tz') return { page: 'tz' };
   // صفحة المشاهدة المنفصلة أُلغيت: روابطها القديمة تفتح القائمة على الكارت نفسه
   m = /^#\/tz\/v\/([\w-]+)$/.exec(h);
@@ -1264,6 +1265,11 @@ const ICON_PATHS = {
   leaf: html`<g><path d="M6 18C6 10 11 5.5 19 5c.2 8-4.6 13-12 13z"></path><path d="M6 18c2.6-3.6 5.4-6.2 9-8.4"></path></g>`,
   user: html`<g><circle cx="12" cy="8" r="4"></circle><path d="M4 21c0-4 4-6 8-6s8 2 8 6"></path></g>`,
   check: html`<path d="M5 12l5 5L20 7"></path>`,
+  search: html`<g><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.6-3.6"></path></g>`,
+  clock: html`<g><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></g>`,
+  chevUp: html`<path d="M6 15l6-6 6 6"></path>`,
+  chevDown: html`<path d="M6 9l6 6 6-6"></path>`,
+  infoCircle: html`<g><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5M12 8h.01"></path></g>`,
   back: html`<path d="M9 6l6 6-6 6"></path>`,
   home: html`<g><path d="M4 10.5L12 4l8 6.5V20a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z"></path></g>`,
   book: html`<g><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"></path><path d="M4 19V5"></path><path d="M9 7h6"></path></g>`,
@@ -1657,7 +1663,7 @@ function HeardBar({ id, round }) {
 // شريط التشغيل في صفحة اللقاء: شريط واحد يجمع
 // موضع الاستماع، والأجزاء المسموعة سابقًا، وأماكن التعليقات
 // plain: للنسخة السريعة، بلا أجزاء مسموعة ولا علامات. noteMarks: أماكن ملاحظات المستخدم
-function SeekBar({ id, value, duration, marks, noteMarks, plain, onInput, onCommit }) {
+function SeekBar({ id, value, duration, marks, noteMarks, searchMarks, plain, onInput, onCommit }) {
   // اللقاء المكتمل: تظهر أجزاء جولته الحالية بلون المرتبة التالية، لا السماع الأول الممتلئ كله
   const round = !plain && progress.isDone(id);
   const segs = plain ? [] : round ? progress.roundSegments(id) : progress.segments(id);
@@ -1668,6 +1674,8 @@ function SeekBar({ id, value, duration, marks, noteMarks, plain, onInput, onComm
       ${(marks || []).map((s, i) => html`<span key=${i} className="sb-mark"
         style=${{ insetInlineStart: Math.min(100, s / duration * 100) + '%' }}></span>`)}
       ${(noteMarks || []).map((s, i) => html`<span key=${'n' + i} className="sb-mark sb-mark-note"
+        style=${{ insetInlineStart: Math.min(100, s / duration * 100) + '%' }}></span>`)}
+      ${(searchMarks || []).map((s, i) => html`<span key=${'q' + i} className="sb-mark sb-mark-q"
         style=${{ insetInlineStart: Math.min(100, s / duration * 100) + '%' }}></span>`)}
     </div>
     <div className="sb-track" aria-hidden="true">
@@ -2771,6 +2779,174 @@ function OfflineControl({ id, variant }) {
   <//></span>`;
 }
 
+// =====================
+// البحث في كلام اللقاءات (صفحة كاملة)
+// يُحفظ النص المكتوب ونتائجه المفتوحة، فيرجع المستمع من اللقاء إلى النتائج نفسها
+// =====================
+const searchUi = { q: '', open: {}, active: null };
+const SEARCH_SHOWN = 2;    // نتائج كل لقاء الظاهرة قبل «عرض المزيد»
+
+const placesText = (n) => t(n === 1 ? 'searchPlacesOne' : n === 2 ? 'searchPlacesTwo' : n <= 10 ? 'searchPlacesFew' : 'searchPlacesMany', { n });
+const lecturesText = (n) => t(n === 1 ? 'searchLecturesOne' : n === 2 ? 'searchLecturesTwo' : n <= 10 ? 'searchLecturesFew' : 'searchLecturesMany', { n });
+
+// هل سُمع هذا الموضع من قبل
+const heardAt = (lid, sec) => {
+  if (progress.isDone(lid)) return true;
+  const pct = sec / LECTURE_BY_ID[lid].normal * 100;
+  return progress.segments(lid).some(([a, b]) => pct >= a && pct <= b);
+};
+
+// المقتطف مع تلوين الكلمة المطابقة
+function SearchSnippet({ snip }) {
+  const parts = [];
+  let at = 0;
+  snip.marks.forEach(([a, b], i) => {
+    if (a < at) return;
+    if (a > at) parts.push(snip.text.slice(at, a));
+    parts.push(html`<mark key=${i}>${snip.text.slice(a, b)}</mark>`);
+    at = b;
+  });
+  parts.push(snip.text.slice(at));
+  return html`<${React.Fragment}>${snip.pre ? '…' : ''}${parts}${snip.post ? '…' : ''}<//>`;
+}
+
+// تشغيل لقاء من ثانية معينة (من نتيجة بحث)
+function playAtSec(player, lid, sec) {
+  const mine = player.mode === 'lecture' && player.lectureId === lid && player.variant === 'normal';
+  if (mine) {
+    player.seekLecture(lid, sec);
+    if (!player.isPlaying) player.playLecture(lid);
+  } else {
+    progress.setPosition(lid, sec);
+    player.playLecture(lid);
+  }
+}
+
+function useSearchVersion() {
+  const [, setV] = useState(0);
+  useEffect(() => search.subscribe(() => setV(v => v + 1)), []);
+}
+
+function SearchPage({ player }) {
+  useSearchVersion();
+  useProgressVersion();
+  const [q, setQ] = useState(searchUi.q);
+  const [dq, setDq] = useState(searchUi.q);
+  const [open, setOpen] = useState(searchUi.open);
+  const inputRef = useRef(null);
+  const st = search.state;
+
+  useEffect(() => { search.load(); }, []);
+  // الكتابة لأول مرة: لوحة المفاتيح تظهر مباشرة. والرجوع إلى نتائج سابقة: تبقى مخفية
+  useEffect(() => { if (!searchUi.q && inputRef.current) inputRef.current.focus(); }, []);
+  useEffect(() => {
+    searchUi.q = q;
+    const id = setTimeout(() => setDq(q), 200);
+    return () => clearTimeout(id);
+  }, [q]);
+  const res = useMemo(() => (st === 'ready' ? search.run(dq) : null), [dq, st]);
+  // نص جديد: تُطوى نتائج كل لقاء من جديد
+  useEffect(() => { if (dq !== searchUi.dq) { searchUi.dq = dq; searchUi.open = {}; setOpen({}); } }, [dq]);
+
+  const pick = (text) => { setQ(text); setDq(text); };
+  const submit = (e) => {
+    e.preventDefault();
+    if (inputRef.current) inputRef.current.blur();
+    search.addRecent(q);
+  };
+  const clear = () => { setQ(''); setDq(''); if (inputRef.current) inputRef.current.focus(); };
+  const expand = (lid) => { const o = Object.assign({}, open, { [lid]: true }); searchUi.open = o; setOpen(o); };
+  const openHit = (group, hit) => {
+    search.addRecent(q);
+    searchUi.active = { q: q.trim(), lid: group.lid, hits: group.hits, i: group.hits.indexOf(hit) };
+    playAtSec(player, group.lid, hit.sec);
+    go('#/lecture/' + group.lid);
+  };
+
+  const recent = search.recent();
+  const empty = !q.trim();
+  const suggest = t('searchSuggest').split('|');
+
+  let body;
+  if (empty) {
+    body = html`<div className="srch-home">
+      ${recent.length > 0 && html`<section className="srch-sec">
+        <h3>${t('searchRecent')} <button className="srch-link" onClick=${() => search.clearRecent()}>${t('searchClearAll')}</button></h3>
+        <ul className="srch-hist">
+          ${recent.map(r => html`<li key=${r}>
+            <button className="srch-hist-main" onClick=${() => pick(r)}><${Icon} name="clock" size=${17} /><span>${r}</span></button>
+            <button className="srch-hist-x" onClick=${() => search.removeRecent(r)} aria-label=${t('delete') + ' ' + r}><${Icon} name="x" size=${15} /></button>
+          </li>`)}
+        </ul>
+      </section>`}
+      <section className="srch-sec">
+        <h3>${t('searchTry')}</h3>
+        <div className="srch-chips">${suggest.map(s => html`<button key=${s} onClick=${() => pick(s)}>${s}</button>`)}</div>
+      </section>
+      <p className="srch-note"><${Icon} name="infoCircle" size=${14} /><span>${t('searchNote')}</span></p>
+    </div>`;
+  } else if (st !== 'ready') {
+    body = st === 'loading' || st === 'idle'
+      ? html`<p className="srch-state"><span className="spinner small"></span>${!search.everReady && html`<span>${t('searchLoading')}</span>`}</p>`
+      : html`<p className="srch-state">${t('searchNeedNet')}</p>`;
+  } else if (!res) {
+    body = null;
+  } else if (!res.places) {
+    body = html`<p className="srch-state">${t('searchNone', { q: q.trim() })}</p>`;
+  } else {
+    body = html`<div className="srch-res">
+      <p className="srch-count">${t('searchCount', { places: placesText(res.places), lectures: lecturesText(res.lectures) })}</p>
+      ${res.groups.map(g => {
+        const all = open[g.lid] || g.hits.length <= SEARCH_SHOWN + 1;
+        const shown = all ? g.hits : g.hits.slice(0, SEARCH_SHOWN);
+        return html`<div className="sr-group" key=${g.lid}>
+          <div className="sr-head"><b>${LECTURE_BY_ID[g.lid].title}</b><i>${g.hits.length}</i></div>
+          ${shown.map(h => html`<button className="sr-row" key=${h.minute} onClick=${() => openHit(g, h)}>
+            <span className="sr-time"><${Icon} name="play" size=${10} /><bdi dir="ltr">${fmtTime(h.sec)}</bdi></span>
+            <span className="sr-body">
+              <span className="sr-txt"><${SearchSnippet} snip=${h.snip} /></span>
+              ${heardAt(g.lid, h.sec) && html`<span className="sr-heard"><${Icon} name="check" size=${12} />${t('searchHeard')}</span>`}
+            </span>
+          </button>`)}
+          ${!all && html`<button className="sr-more" onClick=${() => expand(g.lid)}>${t('searchMore', { n: g.hits.length - SEARCH_SHOWN })}</button>`}
+        </div>`;
+      })}
+    </div>`;
+  }
+
+  return html`<div className="page search-page">
+    <div className="topbar srch-top">
+      <button className="top-cmt" onClick=${() => goBack('#/course')} aria-label=${t('back')}><${Icon} name="back" size=${18} /></button>
+      <form className="srch-field" role="search" onSubmit=${submit}>
+        <${Icon} name="search" size=${18} />
+        <input ref=${inputRef} type="search" value=${q} onChange=${e => setQ(e.target.value)}
+          placeholder=${t('searchPlaceholder')} aria-label=${t('searchBtn')} enterKeyHint="search"
+          autoComplete="off" autoCorrect="off" spellCheck=${false} maxLength=${60} />
+        ${q && html`<button type="button" className="srch-clear" onClick=${clear} aria-label=${t('searchClear')}><${Icon} name="x" size=${13} /></button>`}
+      </form>
+    </div>
+    ${body}
+  </div>`;
+}
+
+// بطاقة البحث في صفحة اللقاء: الكلمة، ورقم النتيجة، والتنقل بين مواضعها في هذا اللقاء
+function SearchHitCard({ act, onJump, onClose }) {
+  const n = act.hits.length;
+  const i = act.i;
+  return html`<div className="sq-card">
+    <div className="sq-top">
+      <${Icon} name="search" size=${15} /><span className="q">«${act.q}»</span><span className="sp"></span>
+      ${n > 1 && html`<span className="sq-nav">
+        <button disabled=${i <= 0} onClick=${() => onJump(i - 1)} aria-label=${t('searchPrev')}><${Icon} name="chevUp" size=${16} /></button>
+        <span>${t('searchOf', { i: i + 1, n })}</span>
+        <button disabled=${i >= n - 1} onClick=${() => onJump(i + 1)} aria-label=${t('searchNext')}><${Icon} name="chevDown" size=${16} /></button>
+      </span>`}
+      <button className="sq-x" onClick=${onClose} aria-label=${t('searchClose')}><${Icon} name="x" size=${16} /></button>
+    </div>
+    <p className="sq-txt"><${SearchSnippet} snip=${act.hits[i].snip} /></p>
+  </div>`;
+}
+
 function CoursePage({ player, users }) {
   useProgressVersion();
   useOfflineVersion();
@@ -2827,7 +3003,10 @@ function CoursePage({ player, users }) {
 
   return html`<div className="page course">
     <div className="topbar">
-      <${RecentButton} onOpen=${() => setRecentOpen(true)} />
+      <div className="top-icons">
+        <${RecentButton} onOpen=${() => setRecentOpen(true)} />
+        <button className="top-cmt" onClick=${() => go('#/search')} aria-label=${t('searchBtn')}><${Icon} name="search" size=${18} /></button>
+      </div>
       <div className="top-left">
         <${NameChip} />
         <${OnlineBadge} users=${users} />
@@ -3441,6 +3620,10 @@ function LecturePage({ id, variant, player }) {
     && !comments.some(c => c.lt && !c.p && isMine(c));
   const getTime = () => (current ? player.currentTime : savedPos());
 
+  // نتائج البحث في هذا اللقاء إذا فُتح من صفحة البحث: علامات على الشريط وبطاقة للتنقل بينها
+  const [sAct, setSAct] = useState(() => (!fast && searchUi.active && searchUi.active.lid === id ? searchUi.active : null));
+  const closeSearch = () => { setSAct(null); searchUi.active = null; };
+
   // الضغط على وقت في تعليق أو ملاحظة: الانتقال إلى تلك اللحظة وتشغيلها
   const jumpTo = (sec) => {
     player.seekLecture(id, sec, variant);
@@ -3492,7 +3675,7 @@ function LecturePage({ id, variant, player }) {
 
   return html`<div className=${'page lecture' + (fast ? ' variant-fast' : '')}>
     <div className="topbar">
-      <${BackButton} to="#/course" />
+      <${BackButton} to=${NAV.hashes[NAV.cur - 1] === '#/search' ? '#/search' : '#/course'} />
       <div className="top-left"><${NameChip} /></div>
     </div>
 
@@ -3504,6 +3687,7 @@ function LecturePage({ id, variant, player }) {
         ${silAsk && html`<${SilAskModal} onStay=${() => setSilAsk(false)} onGo=${silEnable} />`}
 
         <${SeekBar} id=${id} value=${shown} duration=${duration} marks=${fast ? [] : marks} noteMarks=${noteMarks} plain=${fast}
+          searchMarks=${sAct ? sAct.hits.map(h => h.sec) : null}
           onInput=${setDragging} onCommit=${commit} />
         <div className="times">
           <span>${fmtTime(shown)}</span>
@@ -3557,6 +3741,8 @@ function LecturePage({ id, variant, player }) {
         ${!fast && html`<${LectureInfoBox} lid=${id} maxSec=${lec.normal} onTime=${jumpTo} />`}
       </div>
     </div>
+    ${sAct && html`<${SearchHitCard} act=${sAct} onJump=${(i) => { const a2 = Object.assign({}, sAct, { i }); searchUi.active = a2; setSAct(a2); jumpTo(a2.hits[i].sec); }}
+      onClose=${closeSearch} />`}
     ${balCfg && html`<${BalanceCard} lid=${id} stage=${balAt} view=${balV} />`}
     ${fast ? html`<${NotesBox} id=${id} getTime=${getTime} onTime=${jumpTo} readOnly=${true} />`
       : html`<${LectureTabs} id=${id} comments=${comments} getTime=${getTime} onTime=${jumpTo} online=${online} learnReq=${learnReq} />`}
@@ -5466,9 +5652,9 @@ const NAV_TABS = [
   { key: 'general', hash: '#/general', icon: 'chat', label: 'navCommunity' },
   { key: 'account', hash: '#/account', icon: 'user', label: 'navAccount' },
 ];
-const NAV_HIDDEN = ['staff'];
+const NAV_HIDDEN = ['staff', 'search'];
 const tabOf = (route) => (route.page === 'radio' ? 'home'
-  : ['course', 'lecture', 'report'].includes(route.page) ? 'course'
+  : ['course', 'lecture', 'report', 'search'].includes(route.page) ? 'course'
   : route.page === 'general' ? 'general'
   : ['tz', 'tzp'].includes(route.page) ? 'tz'
   : ['account', 'path'].includes(route.page) ? 'account'
@@ -5628,7 +5814,7 @@ function App() {
   if (route.page !== 'account') returnRef.current = location.hash || '#/';
 
   const pageAt = route.page === 'radio' ? route.mode
-    : ['course', 'lecture', 'report'].includes(route.page) ? 'course' : 'home';
+    : ['course', 'lecture', 'report', 'search'].includes(route.page) ? 'course' : 'home';
   const at = player.isPlaying ? (player.mode === 'lecture' ? 'course' : player.mode) : pageAt;
   const users = usePresence(at);
 
@@ -5636,7 +5822,7 @@ function App() {
   // عنوان التبويب محايد مراعاةً للخصوصية
   useEffect(() => {
     document.title = route.page === 'radio' ? t(MODE_LABEL[route.mode])
-      : route.page === 'course' ? t('coursePageTitle')
+      : route.page === 'course' || route.page === 'search' ? t('coursePageTitle')
       : route.page === 'account' ? t('accountTitle')
       : route.page === 'report' ? t('report')
       : route.page === 'general' ? t('community')
@@ -5671,6 +5857,8 @@ function App() {
     page = html`<${FeedbackPage} />`;
   } else if (route.page === 'path') {
     page = html`<${PathPage} />`;
+  } else if (route.page === 'search') {
+    page = html`<${SearchPage} player=${player} />`;
   } else if (route.page === 'tz') {
     page = html`<${TzPage} player=${player} open=${route.open} />`;
   } else if (route.page === 'tzp') {
