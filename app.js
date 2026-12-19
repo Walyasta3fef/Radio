@@ -2943,7 +2943,7 @@ function SearchPage({ player }) {
       .then(r => {
         if (id !== reqRef.current) return;
         if (!r.results.length) throw { kind: 'error' };
-        const s2 = { q: text, results: r.results };
+        const s2 = { q: text, results: r.results, lg: r.lg };
         setSem(s2); setNote(null); remember({ sem: s2, note: null });
       })
       .catch(e => {
@@ -2960,13 +2960,14 @@ function SearchPage({ player }) {
   };
   const clear = () => { setQ(''); setDq(''); if (inputRef.current) inputRef.current.focus(); };
   const expand = (lid) => { const o = Object.assign({}, open, { [lid]: true }); searchUi.open = o; setOpen(o); };
-  const toggleFull = (key) => { const f = Object.assign({}, full, { [key]: !full[key] }); searchUi.full = f; setFull(f); };
+  const toggleFull = (key) => { if (!full[key] && sem) semantic.opened(sem.lg); const f = Object.assign({}, full, { [key]: !full[key] }); searchUi.full = f; setFull(f); };
   const openHit = (group, hit, hq) => {
     searchUi.active = { q: hq.trim(), lid: group.lid, hits: group.hits, i: group.hits.indexOf(hit) };
     playAtSec(player, group.lid, hit.sec);
     go('#/lecture/' + group.lid);
   };
   const openSem = (r) => {
+    if (sem) semantic.opened(sem.lg);
     const quote = r.quotes.join(' … ');
     searchUi.active = { q: sq, lid: r.lid, i: 0, hits: [{ minute: r.minute - 1, sec: r.sec, snip: { text: quote, marks: [], pre: false, post: false } }] };
     playAtSec(player, r.lid, r.sec);
@@ -2979,7 +2980,6 @@ function SearchPage({ player }) {
   const harm = !!typed && !waiting && srIsHarm(shown);
 
   const home = html`<div className="srch-home">
-    <p className="srch-note"><${Icon} name="infoCircle" size=${14} /><span>${t('semNote')}</span></p>
   </div>`;
 
   // نتائج الكلمات (بلا إنترنت أو عند تعذّر البحث بالمعنى)
@@ -3027,7 +3027,7 @@ function SearchPage({ player }) {
           const isFull = !whole && !!full[key];
           return html`<div className="sem-card" key=${key}>
             <div className="sem-lec">${LECTURE_BY_ID[r.lid].title} · ${t('semMinute', { m: r.minute })}</div>
-            <button className="sem-share" onClick=${() => shareLecture(r.lid, r.sec)} aria-label=${t('share')} title=${t('share')}><${Icon} name="share" size=${16} /></button>
+            <button className="sem-share" onClick=${() => { if (sem) semantic.opened(sem.lg); shareLecture(r.lid, r.sec); }} aria-label=${t('share')} title=${t('share')}><${Icon} name="share" size=${16} /></button>
             ${isFull ? html`<p className="sem-q full"><${SemMarked} text=${r.text} quotes=${r.quotes} /></p>`
               : html`<p className="sem-q">«${r.quotes.join(' … ')}»</p>`}
             <div className="sem-act">
@@ -3045,7 +3045,6 @@ function SearchPage({ player }) {
         </button>
         ${kwOpen && keywordBody(extra, sq, true)}
       </div>`}
-      <p className="srch-note"><${Icon} name="infoCircle" size=${14} /><span>${t('semNote')}</span></p>
     </div>`;
   } else {
     const why = !online || note === 'offline' ? 'semOffline' : 'semFail';
@@ -3065,6 +3064,7 @@ function SearchPage({ player }) {
           name="q-noautofill" autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck=${false} maxLength=${120} />
         ${q && html`<button type="button" className="srch-clear" onClick=${clear} aria-label=${t('searchClear')}><${Icon} name="x" size=${13} /></button>`}
       </form>
+      <${InfoTip} label=${t('infoLabel')} text=${t('semNote')}><br /><br />${t('semLog')}<//>
     </div>
     ${harm && html`<div className="sem-help" role="note"><${Icon} name="heart" size=${18} /><span>${t('semHelp')}</span></div>`}
     ${body}
@@ -4656,6 +4656,27 @@ function useFeedbackCount(enabled) {
   return enabled ? n : 0;
 }
 
+// أسئلة البحث (آخر 90 يومًا) بلا أي بيانات تعرّف أصحابها: للمالك فقط، تُحمّل عند فتح القسم
+function SearchLogAdmin() {
+  const [rows, setRows] = useState(null);
+  const [err, setErr] = useState(false);
+  const load = () => { setErr(false); setRows(null); semantic.list().then(setRows, () => setErr(true)); };
+  useEffect(load, []);
+  if (err) return html`<p className="form-error">${t('syncFailed')} <button className="link-btn" onClick=${load}>${t('retry')}</button></p>`;
+  if (!rows) return html`<p className="srch-state"><span className="spinner small"></span></p>`;
+  if (!rows.length) return html`<p className="acc-line">${t('searchLogEmpty')}</p>`;
+  return html`<div className="slog">
+    <p className="acc-line hint">${t('searchLog90')} · ${rows.length}</p>
+    <ul className="slog-list">
+      ${rows.map((r, i) => html`<li key=${i}>
+        <div className="slog-q" dir="auto">${r.q}</div>
+        <div className="slog-meta"><span>${r.d}</span><span className=${r.o ? 'slog-yes' : 'slog-no'}>${r.o ? t('searchLogOpened') : t('searchLogNotOpened')}</span></div>
+        ${r.res && r.res.length > 0 && html`<div className="slog-res">${r.res.filter(x => LECTURE_BY_ID[x[0]]).map(x => shortTitle(x[0]) + ' · ' + t('semMinute', { m: x[1] })).join('، ')}</div>`}
+      </li>`)}
+    </ul>
+  </div>`;
+}
+
 function StaffPage({ users }) {
   const feedbackCount = useFeedbackCount(!!staff.isOwner);
   const reportedCount = Object.keys(useReactionTree(reactions.watchReports)).length;
@@ -4723,6 +4744,7 @@ function StaffPage({ users }) {
         <${StaffSection} title=${t('lecAdminTitle')}><${LectureAdmin} /><//>
         <${StaffSection} title=${t('pubAdminTitle')} badge=${Object.keys(published.all()).length}><${PublishedAdmin} /><//>
         <${StaffSection} title=${t('silAdminTitle')} badge=${silences.list().length}><${SilencesAdmin} /><//>
+        <${StaffSection} title=${t('searchLogTitle')}><${SearchLogAdmin} /><//>
         <${StaffSection} title=${t('staffMembersTitle')} badge=${Object.keys(staff.list).length}>
           <form onSubmit=${addOne}>
             <input className="name-input" dir="ltr" placeholder=${t('staffUidPh')} value=${uid} onInput=${e => setUid(e.target.value)} aria-label=${t('staffUidPh')} />

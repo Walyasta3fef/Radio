@@ -278,6 +278,7 @@ const search = (() => {
 // يعمل مع الإنترنت فقط؛ وعند انقطاعه أو تعذّره تعرض صفحة البحث نتائج البحث بالكلمات
 // =====================
 const SEM_URL = 'https://walyastaafef-search.ka-abdullah1133.workers.dev/search';
+const SEM_BASE = SEM_URL.replace(/\/search$/, '');
 const SEM_TIMEOUT = 15000;
 
 const semantic = {
@@ -291,6 +292,7 @@ const semantic = {
         if (r.status === 429) throw { kind: 'busy' };
         if (!r.ok || !Array.isArray(j.r)) throw { kind: 'error' };
         return {
+          lg: typeof j.lg === 'string' ? j.lg : null,
           results: j.r.filter(x => x && LECTURE_BY_ID[x.l] && x.m > 0).map(x => ({
             lid: x.l, minute: x.m, quotes: (x.q || []).map(String), text: String(x.t || ''),
             sec: Math.min(LECTURE_BY_ID[x.l].normal - 1, (x.m - 1) * 60),
@@ -299,6 +301,24 @@ const semantic = {
       }))
       .catch(e => { throw (e && e.kind) ? e : { kind: navigator.onLine === false ? 'offline' : 'error' }; })
       .finally(() => clearTimeout(timer));
+  },
+  // سجل التطوير: فُتحت نتيجة من هذا البحث (تشغيل أو عرض الدقيقة أو مشاركة). مرة واحدة لكل بحث
+  opened(lg) {
+    if (!lg || semantic.sent.has(lg)) return;
+    semantic.sent.add(lg);
+    try {
+      fetch(SEM_BASE + '/log/open', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: lg }), keepalive: true }).catch(() => {});
+    } catch (e) {}
+  },
+  sent: new Set(),
+  // للمالك فقط: آخر أسئلة البحث. يتحقق الخادم من حساب Google نفسه
+  async list() {
+    const user = firebase.auth().currentUser;
+    if (!user) throw new Error('auth');
+    const token = await user.getIdToken();
+    const r = await fetch(SEM_BASE + '/log/list', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: '{}', cache: 'no-store' });
+    if (!r.ok) throw new Error('list ' + r.status);
+    return (await r.json()).rows || [];
   },
 };
 
