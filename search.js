@@ -298,12 +298,23 @@ const semantic = {
             sec: Math.min(LECTURE_BY_ID[x.l].normal - 1, (x.m - 1) * 60),
             // نهاية المقطع في «استمع للكل»: من الخادم، وإلا دقيقتان
             end: Math.min(LECTURE_BY_ID[x.l].normal, (Math.max(x.m + 1, Number(x.e) || 0)) * 60),
+            endMin: Math.max(x.m + 1, Number(x.e) || 0),
+            best: Number(x.b) || x.m,
           })),
         };
       }))
       .catch(e => { throw (e && e.kind) ? e : { kind: navigator.onLine === false ? 'offline' : 'error' }; })
       .finally(() => clearTimeout(timer));
   },
+  // نص المقطع كاملًا للقراءة: يُحمّل عند الطلب ويبقى في الذاكرة فقط
+  clip(lid, s, e) {
+    const key = lid + ':' + s + ':' + e;
+    if (semantic.clips.has(key)) return Promise.resolve(semantic.clips.get(key));
+    return fetch(SEM_BASE + '/clip?l=' + encodeURIComponent(lid) + '&s=' + s + '&e=' + e, { cache: 'no-store' })
+      .then(r => (r.ok ? r.json() : Promise.reject(new Error('clip ' + r.status))))
+      .then(j => { const m = j.m || {}; semantic.clips.set(key, m); return m; });
+  },
+  clips: new Map(),
   // سجل التطوير: فُتحت نتيجة من هذا البحث (تشغيل أو عرض الدقيقة أو مشاركة). مرة واحدة لكل بحث
   opened(lg) {
     if (!lg || semantic.sent.has(lg)) return;

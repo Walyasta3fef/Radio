@@ -1671,7 +1671,7 @@ button:active:not(:disabled) { scale: var(--press, .95); }
 .sem-h { font-size: 13px; font-weight: 700; color: var(--muted); margin: 2px 2px -2px; }
 .sem-list { display: flex; flex-direction: column; gap: 10px; }
 .sem-card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
-.sem-lec { font-size: 12px; font-weight: 700; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sem-lec { font-size: 12px; font-weight: 700; color: var(--muted); line-height: 1.6; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .sem-q { font-size: 14.5px; line-height: 1.85; color: var(--text); border-inline-start: 3px solid var(--course-line); padding-inline-start: 10px; }
 .sem-q.full { color: var(--muted); font-size: 14px; }
 .sem-q mark { background: rgba(var(--radio-rgb), .16); color: var(--text); border-radius: 4px; padding: 0 2px; font-weight: 600; }
@@ -1764,3 +1764,14 @@ button:active:not(:disabled) { scale: var(--press, .95); }
 .course > .home-search { min-height: 38px; padding: 4px 14px; margin: 0 0 10px; font-size: 13.5px; gap: 8px;
   box-shadow: none; border-width: 1px; background: var(--surface); }
 .course > .home-search svg { width: 16px; height: 16px; }
+/* سطر البداية والمدة تحت اسم اللقاء في كارت نتيجة البحث */
+.sem-sub { font-size: 12px; color: var(--faint, var(--muted)); margin: 0 0 6px; padding-left: 34px; }
+/* «عرض المقطع كاملًا»: نافذة القراءة */
+.clip-sheet h2 { font-size: 15px; line-height: 1.6; margin: 0 0 2px; }
+.clip-sheet .sem-sub { padding-left: 0; margin-bottom: 12px; }
+.clip-min { padding: 8px 10px; border-radius: 12px; margin: 0 -10px 4px; transition: background var(--mo-fast); }
+.clip-min.cur { background: var(--course-soft); }
+.clip-min-h { font-size: 12px; font-weight: 800; color: var(--muted); margin: 0 0 4px; }
+.clip-min-t { font-size: 15px; line-height: 2; margin: 0; }
+.clip-min-t mark { background: rgba(var(--radio-rgb), .16); color: var(--text); border-radius: 4px; padding: 0 2px; font-weight: 600; }
+.clip-now { position: sticky; bottom: 4px; display: block; margin: 10px auto 0; padding: 8px 16px; border-radius: 999px; background: var(--course); color: var(--course-ink); font-size: 13px; font-weight: 800; box-shadow: 0 8px 20px -8px rgba(0,0,0,.6); }

@@ -3013,7 +3013,6 @@ function useSemQueueWatch(player, route) {
     if (!semQueue.on || semQueue.busy) return;
     const c = semQueue.clips[semQueue.i];
     if (!c) return;
-    if (route.page === 'lecture') { semQueue.stop(); return; }
     if (Date.now() - semQueue.startedAt < 3000) return;
     // مقطع ينتهي بنهاية اللقاء: المشغّل ينتقل وحده للقاء التالي، فيُعدّ ذلك نهاية المقطع لا تدخلًا من المستخدم
     const atLecEnd = c.end >= LECTURE_BY_ID[c.lid].normal - 3;
@@ -3045,6 +3044,7 @@ function SearchPage({ player }) {
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(searchUi.open);
   const [full, setFull] = useState(searchUi.full);
+  const [sheet, setSheet] = useState(null);     // المقطع المفتوح للقراءة
   const [kwOpen, setKwOpen] = useState(searchUi.kwOpen);
   const inputRef = useRef(null);
   const reqRef = useRef(0);
@@ -3181,21 +3181,18 @@ function SearchPage({ player }) {
       <div className="sem-list">
         ${sem.results.map(r => {
           const key = r.lid + ':' + r.minute;
-          // الجملتان هما الدقيقة كلها تقريبًا: لا حاجة لزر «عرض الدقيقة كاملة»
-          const whole = r.quotes.join(' ').length >= r.text.trim().length * 0.9;
-          const isFull = !whole && !!full[key];
           const now = player.mode === 'lecture' && player.lectureId === r.lid && player.variant === 'normal'
             && player.currentTime >= r.sec - 1 && player.currentTime < r.end;
           return html`<div className=${'sem-card' + (now ? ' now' : '')} key=${key}>
-            <div className="sem-lec">${LECTURE_BY_ID[r.lid].title} · ${clipDurText(clipListenSecs(r))}</div>
+            <div className="sem-lec">${LECTURE_BY_ID[r.lid].title}</div>
+            <div className="sem-sub">${t('semStarts', { m: r.minute })} · ${clipDurText(clipListenSecs(r))}</div>
             <button className="sem-share" onClick=${() => { if (sem) semantic.opened(sem.lg); shareLecture(r.lid, r.sec); }} aria-label=${t('share')} title=${t('share')}><${Icon} name="share" size=${16} /></button>
-            ${isFull ? html`<p className="sem-q full"><${SemMarked} text=${r.text} quotes=${r.quotes} /></p>`
-              : html`<p className="sem-q">«${r.quotes.join(' … ')}»</p>`}
+            <p className="sem-q">«${r.quotes.join(' … ')}»</p>
             <div className="sem-act">
               <button className="sem-play" onClick=${() => openSem(r)}><${Icon} name="play" size=${11} />${t('semPlay')}</button>
-              ${!whole && html`<button className="sem-more" onClick=${() => toggleFull(key)} aria-expanded=${isFull}>
-                ${isFull ? t('semLess') : t('semFull')}<${Icon} name=${isFull ? 'chevUp' : 'chevDown'} size=${15} />
-              </button>`}
+              <button className="sem-more" onClick=${() => { if (sem) semantic.opened(sem.lg); setSheet(r); }}>
+                ${t('semFullClip')}<${Icon} name="chevUp" size=${15} />
+              </button>
             </div>
           </div>`;
         })}
@@ -3229,6 +3226,46 @@ function SearchPage({ player }) {
     </div>
     ${harm && html`<div className="sem-help" role="note"><${Icon} name="heart" size=${18} /><span>${t('semHelp')}</span></div>`}
     ${body}
+    ${sheet && html`<${ClipSheet} r=${sheet} player=${player} onClose=${() => setSheet(null)} />`}
+  </div>`;
+}
+
+// «عرض المقطع كاملًا»: نافذة من أسفل للقراءة فقط، فيها كلام المقطع دقيقة دقيقة، والجملتان المختارتان ملوّنتان.
+// إن كان المقطع يعمل الآن تُميَّز الدقيقة الحالية وتتبعها النافذة، ويتوقف التتبع بمجرد أن يلمس المستخدم النافذة،
+// فيظهر زر للعودة إلى الجزء الحالي. الدقائق بتوقيت اللقاء نفسه، كما في المشغّل
+function ClipSheet({ r, player, onClose }) {
+  const [texts, setTexts] = useState(null);
+  const [err, setErr] = useState(false);
+  const [follow, setFollow] = useState(true);
+  const boxRef = useRef(null);
+  const minRefs = useRef({});
+  const load = () => { setErr(false); setTexts(null); semantic.clip(r.lid, r.minute, r.endMin).then(setTexts, () => setErr(true)); };
+  useEffect(load, [r.lid, r.minute, r.endMin]);
+  const playing = player.mode === 'lecture' && player.lectureId === r.lid && player.variant === 'normal'
+    && player.currentTime >= r.sec - 1 && player.currentTime < r.end + 1;
+  const cur = playing ? Math.floor(player.currentTime / 60) + 1 : null;
+  useEffect(() => {
+    if (!follow || !cur || !texts || !boxRef.current) return;
+    const el = minRefs.current[cur];
+    if (!el) return;
+    const box = boxRef.current;
+    box.scrollTo({ top: Math.max(0, el.offsetTop - box.clientHeight / 4), behavior: 'smooth' });
+  }, [cur, follow, !!texts]);
+  const stopFollow = () => { if (follow) setFollow(false); };
+  const mins = texts ? Object.keys(texts).map(Number).sort((a, b) => a - b) : [];
+  return html`<div className="modal-back" data-swipe="1" onClick=${onClose}>
+    <div ref=${boxRef} className="modal recent-sheet clip-sheet" role="dialog" aria-modal="true" aria-label=${LECTURE_BY_ID[r.lid].title}
+      onClick=${e => e.stopPropagation()} onTouchStart=${stopFollow} onWheel=${stopFollow} onPointerDown=${stopFollow}>
+      <h2>${LECTURE_BY_ID[r.lid].title}</h2>
+      <p className="sem-sub">${t('semStarts', { m: r.minute })} · ${clipDurText(clipListenSecs(r))}</p>
+      ${err ? html`<p className="form-error">${t('syncFailed')} <button className="link-btn" onClick=${load}>${t('retry')}</button></p>`
+        : !texts ? html`<p className="srch-state"><span className="spinner small"></span></p>`
+        : mins.map(n => html`<div key=${n} ref=${el => { minRefs.current[n] = el; }} className=${'clip-min' + (n === cur ? ' cur' : '')}>
+            <p className="clip-min-h">${t('semMinute', { m: n })}</p>
+            <p className="clip-min-t" dir="auto"><${SemMarked} text=${texts[n]} quotes=${n === r.best ? r.quotes : []} /></p>
+          </div>`)}
+      ${playing && !follow && html`<button className="clip-now" onClick=${e => { e.stopPropagation(); setFollow(true); }}>${t('semBackToNow')}</button>`}
+    </div>
   </div>`;
 }
 
