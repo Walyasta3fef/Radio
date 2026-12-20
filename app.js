@@ -2987,6 +2987,22 @@ function semFadeIn(player) {
     if (k >= 1) clearInterval(id);
   }, 40);
 }
+// مدة الاستماع الفعلية للمقطع: في النسخة التي ستعمل، أي بعد حذف السكتات إن كان متاحًا لهذا المستخدم في هذا اللقاء.
+// السكتات تُقفز في الملف نفسه، فبداية المقطع ونهايته بثواني اللقاء الأصلي لا تتغير
+function clipListenSecs(r) {
+  const len = Math.max(60, r.end - r.sec);
+  if (silences.available(r.lid) && !silenceLocked(r.lid)) {
+    silences.load(r.lid);
+    if (silences.ready(r.lid)) return silences.speechLeft(r.lid, r.sec, r.end);
+  }
+  return len;
+}
+function clipDurText(sec) {
+  const m = sec / 60;
+  if (m < 1.5) return t('semDurOne');
+  const n = Math.round(m);
+  return n === 2 ? t('semDurTwo') : n <= 10 ? t('semDur', { n }) : t('semDurMany', { n });
+}
 function useSemQueueVersion() {
   const [, setV] = useState(0);
   useEffect(() => { const fn = () => setV(v => v + 1); semQueue.listeners.add(fn); return () => semQueue.listeners.delete(fn); }, []);
@@ -3006,8 +3022,9 @@ function useSemQueueWatch(player, route) {
       return;
     }
     const t = player.currentTime;
-    if (t < c.start - 5 || t > c.end + 20) { semQueue.stop(); return; }
-    if (t >= c.end - 0.8) semQueue.next(player);
+    // حذف السكتات قد يقفز فوق نهاية المقطع مباشرة، فما بعد النهاية بقليل يُعدّ نهاية لا تدخلًا
+    if (t >= c.end - 0.8 && t <= c.end + 180) { semQueue.next(player); return; }
+    if (t < c.start - 5 || t > c.end) semQueue.stop();
   }, [player.currentTime, player.lectureId, player.mode, route.page]);
 }
 
@@ -3053,6 +3070,7 @@ function SearchPage({ player }) {
   // تحت نتائج المعنى: نتائج الكلمات نفسها لنفس النص، مطويّة
   const semOn = online && !note && !!sem && sem.q === sq;
   useSemQueueVersion();
+  useSilencesVersion();
   const qOn = semQueue.on && semOn && semQueue.src === sem;
   const extra = useMemo(() => (semOn && st === 'ready' ? search.run(sq) : null), [semOn, sq, st]);
 
@@ -3098,10 +3116,10 @@ function SearchPage({ player }) {
     go('#/lecture/' + group.lid);
   };
   // التشغيل من نتيجة: يبقى المستخدم في صفحة البحث، ويعمل الصوت في المشغل الصغير
+  // «استمع للمقطع»: يشغّل المقطع وحده ثم يتوقف عند نهايته، دون شريط «المقطع ١ من ٥»
   const openSem = (r) => {
     if (sem) semantic.opened(sem.lg);
-    semQueue.stop();
-    playAtSec(player, r.lid, r.sec);
+    semQueue.start(player, [{ lid: r.lid, start: r.sec, end: r.end }], null);
   };
   const playAll = () => {
     if (!sem) return;
@@ -3167,14 +3185,14 @@ function SearchPage({ player }) {
           const whole = r.quotes.join(' ').length >= r.text.trim().length * 0.9;
           const isFull = !whole && !!full[key];
           const now = player.mode === 'lecture' && player.lectureId === r.lid && player.variant === 'normal'
-            && player.currentTime >= r.sec - 1 && player.currentTime < (qOn ? r.end : r.sec + 300);
+            && player.currentTime >= r.sec - 1 && player.currentTime < r.end;
           return html`<div className=${'sem-card' + (now ? ' now' : '')} key=${key}>
-            <div className="sem-lec">${LECTURE_BY_ID[r.lid].title} · ${t('semMinute', { m: r.minute })}</div>
+            <div className="sem-lec">${LECTURE_BY_ID[r.lid].title} · ${clipDurText(clipListenSecs(r))}</div>
             <button className="sem-share" onClick=${() => { if (sem) semantic.opened(sem.lg); shareLecture(r.lid, r.sec); }} aria-label=${t('share')} title=${t('share')}><${Icon} name="share" size=${16} /></button>
             ${isFull ? html`<p className="sem-q full"><${SemMarked} text=${r.text} quotes=${r.quotes} /></p>`
               : html`<p className="sem-q">«${r.quotes.join(' … ')}»</p>`}
             <div className="sem-act">
-              <button className="sem-play" onClick=${() => openSem(r)}><${Icon} name="play" size=${11} />${t('semPlay', { m: r.minute })}</button>
+              <button className="sem-play" onClick=${() => openSem(r)}><${Icon} name="play" size=${11} />${t('semPlay')}</button>
               ${!whole && html`<button className="sem-more" onClick=${() => toggleFull(key)} aria-expanded=${isFull}>
                 ${isFull ? t('semLess') : t('semFull')}<${Icon} name=${isFull ? 'chevUp' : 'chevDown'} size=${15} />
               </button>`}

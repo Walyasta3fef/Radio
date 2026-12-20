@@ -43,7 +43,8 @@ const T = {
 const $ = (id) => document.getElementById(id);
 const name = (l, m) => (l[0] === 'c' ? 'الأساسي ' + Number(l.slice(1)) : 'لقاء ' + Number(l.slice(1))) + ' · الدقيقة ' + m;
 const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const near = (r, [l, m]) => r.l === l && Math.abs(r.m - m) <= 1;
+// النتيجة مقطع من الدقيقة m إلى e: يُحسب المقطع المختار إن وقع داخله (بفارق دقيقة)
+const near = (r, [l, m]) => r.l === l && m >= r.m - 1 && m <= (r.e || r.m) + 1;
 async function run() {
   $('go').disabled = true; $('list').innerHTML = ''; $('score').hidden = false;
   let hit = 0, found = 0, total = 0;
@@ -57,7 +58,7 @@ async function run() {
     const got = ok.filter(c => rs.some(r => near(r, c))).length;
     found += got; if (got) hit++;
     $('list').insertAdjacentHTML('beforeend', `<div class="q"><h2><span>${i + 1}. ${esc(q)}</span><span class="${got ? 'yes' : 'no'}">${got ? T.yes : T.no}</span></h2><p class="${rr ? 'rr-on' : 'rr-off'}">${rr ? T.rrOn : T.rrOff}${rr || !rrw ? '' : '<br><small dir="ltr">' + esc(rrw) + '</small>'}</p><ol>` +
-      rs.map(r => `<li class="${ok.some(c => near(r, c)) ? 'hit' : ''}">${esc(name(r.l, r.m))}<br><small>${esc((r.q || []).join(' … ').slice(0, 90))}</small></li>`).join('') + '</ol></div>');
+      rs.map(r => `<li class="${ok.some(c => near(r, c)) ? 'hit' : ''}">${esc(name(r.l, r.m))}${r.e && r.e > r.m ? '–' + r.e : ''}<br><small>${esc((r.q || []).join(' … ').slice(0, 90))}</small></li>`).join('') + '</ol></div>');
   }
   $('score').innerHTML = T.score.replace('{hit}', hit).replace('{n}', REF.length).replace('{found}', found).replace('{total}', total);
   $('go').disabled = false;
