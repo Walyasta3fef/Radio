@@ -21,9 +21,13 @@ const PICK = 2;              // الجمل المختارة من كل دقيقة
 const AI_BATCH = 20;         // نصوص في كل طلب للنموذج
 const HOUR_LIMIT = 100;      // حماية خفية من البرامج الآلية: بحث في الساعة من الجهاز الواحد
 const ADMIN_FAILS = 10;      // محاولات كلمة مرور خاطئة في الساعة
-const CLIP_MIN = 2;          // «استمع للكل»: طول المقطع بالدقائق، من دقيقتين
-const CLIP_MAX = 5;          // إلى خمس دقائق
-const CLIP_KEEP = 0.88;      // يمتد المقطع ما دامت الدقيقة التالية قريبة من السؤال بنسبة لا تقل عن هذا من قرب دقيقة البداية
+// المقطع: الموضوع كله لا دقيقة واحدة. نتائج اللقاء الواحد المتقاربة تصير مقطعًا واحدًا،
+// ثم يمتد المقطع ما دام كلام الكوتش متصلًا (كل دقيقة قريبة في معناها من التي قبلها)
+const CLIP_MIN = 2;          // أقصر مقطع بالدقائق
+const CLIP_MAX = 30;         // أطول مقطع بالدقائق
+const CLIP_JOIN = 8;         // نتيجتان من لقاء واحد بينهما هذا العدد من الدقائق أو أقل تصيران مقطعًا واحدًا
+const CLIP_BACK = 3;         // يرجع المقطع قبل أول نتيجة بحد أقصى هذا العدد، ليبدأ من أول الكلام دون انتظار طويل
+const CLIP_BREAK_Q = 0.35;   // في كل لقاء: أضعف 35% من الصلات بين الدقائق المتتالية تُعدّ تغيّرًا محتملًا في الموضوع
 const RERANK_DAY_MAX = 300;  // الترتيب الذكي يستهلك أغلب الرصيد المجاني: يتوقف بعد هذا العدد في اليوم (بتوقيت UTC)،
                              // فيبقى الرصيد لموديل المعنى ويستمر البحث بالمعنى بالترتيب العادي
 const LOG_DAYS = 90;         // سجل أسئلة البحث: يُمسح ما مضى عليه أكثر من 90 يومًا
@@ -232,6 +236,7 @@ async function loadIndex(env) {
     mem.texts.clear();
     mem.meta = meta;
     mem.rowOf = new Map(meta.ids.map(([l, m], r) => [l + ':' + m, r]));
+    mem.links = new Map();
   }
   mem.at = now;
   return mem.meta;
@@ -256,15 +261,13 @@ async function handleSearch(req, env, ctx) {
   const [qv] = await embed(env, [q]);
   const dim = meta.dim, n = meta.ids.length, vec = mem.vec, sc = meta.sc;
 
-  // أقرب POOL دقيقة بالمتجهات، ويُحفظ قرب كل دقيقة لحساب طول المقطع
+  // أقرب POOL دقيقة بالمتجهات
   const best = [];
-  const all_s = new Float32Array(n);
   for (let r = 0; r < n; r++) {
     let s = 0;
     const off = r * dim;
     for (let i = 0; i < dim; i++) s += qv[i] * vec[off + i];
     s *= sc[r];
-    all_s[r] = s;
     if (best.length < POOL || s > best[best.length - 1].s) {
       best.push({ r, s });
       best.sort((a, b) => b.s - a.s);
@@ -299,21 +302,88 @@ async function handleSearch(req, env, ctx) {
     catch (e) { order = null; why = 'error: ' + String((e && e.message) || e).slice(0, 160); }
     if (order) mem.rrDay.n++;
   }
-  const top = (order || cands.map((_, i) => i)).slice(0, TOP).map(i => cands[i]);
-  // نهاية المقطع: دقيقتان على الأقل، ويمتد حتى خمس ما دامت الدقائق التالية في الموضوع نفسه (قريبة من السؤال)
-  const clipEnd = (c) => {
-    let e = c.m + CLIP_MIN - 1;
-    for (let k = CLIP_MIN; k < CLIP_MAX; k++) {
-      const r = mem.rowOf ? mem.rowOf.get(c.l + ':' + (c.m + k)) : undefined;
-      if (r === undefined || all_s[r] < c.s * CLIP_KEEP) break;
-      e = c.m + k;
+  const ranked = (order || cands.map((_, i) => i)).map(i => cands[i]);
+
+  // تجميع: نتائج اللقاء الواحد المتقاربة (أو داخل بعضها) مقطع واحد، ترتيبه ترتيب أفضل نتيجة فيه
+  const groups = [];
+  for (const c of ranked) {
+    const g = groups.find(g => g.l === c.l && c.m >= g.s - CLIP_JOIN && c.m <= g.e + CLIP_JOIN
+      && Math.max(g.e, c.m) - Math.min(g.s, c.m) + 1 <= CLIP_MAX);
+    if (g) { g.s = Math.min(g.s, c.m); g.e = Math.max(g.e, c.m); }
+    else groups.push({ l: c.l, s: c.m, e: c.m, best: c });
+  }
+  // مقطعان من لقاء واحد صارا متقاربين بعد التجميع: يُدمجان
+  for (let i = 0; i < groups.length; i++) {
+    for (let j = i + 1; j < groups.length; j++) {
+      const a = groups[i], b = groups[j];
+      if (a.l === b.l && b.s <= a.e + CLIP_JOIN && b.e >= a.s - CLIP_JOIN && Math.max(a.e, b.e) - Math.min(a.s, b.s) + 1 <= CLIP_MAX) {
+        a.s = Math.min(a.s, b.s); a.e = Math.max(a.e, b.e); groups.splice(j, 1); j = i;
+      }
     }
-    return e;
-  };
-  const results = top.map(c => ({ l: c.l, m: c.m, e: clipEnd(c), s: Math.round(c.s * 1000) / 1000, q: c.q, t: c.t }));
+  }
+  // امتداد كل مقطع بالكلام المتصل، ثم دمج مقطعين من لقاء واحد صارا متلاصقين بعد الامتداد
+  const clips = [];
+  for (const g of groups) {
+    const [s0, e0] = extendClip(g.l, g.s, g.e);
+    const near = clips.find(x => x.l === g.l && s0 <= x.e + 1 && e0 >= x.s - 1 && Math.max(x.e, e0) - Math.min(x.s, s0) + 1 <= CLIP_MAX);
+    if (near) { near.s = Math.min(near.s, s0); near.e = Math.max(near.e, e0); continue; }
+    clips.push({ l: g.l, s: s0, e: e0, best: g.best });
+    if (clips.length >= TOP) break;
+  }
+  // مقاطع اللقاء الواحد تأتي متتالية بترتيب دقائقها، في موضع أفضلها، فلا يقفز «استمع للكل» بين اللقاءات ثم يعود
+  const ordered = [];
+  clips.forEach(x => { if (!ordered.includes(x)) clips.filter(y => y.l === x.l).sort((a, b) => a.s - b.s).forEach(y => ordered.push(y)); });
+  const results = ordered.map(x => {
+    const c = x.best;
+    return { l: x.l, m: x.s, e: x.e, b: c.m, s: Math.round(c.s * 1000) / 1000, q: c.q, t: c.t };
+  });
   const lg = env.LOG ? randomId() : null;
   if (lg) waitLater(ctx, logSearch(env, lg, q, results, !!order));
   return json(req, { r: results, rr: !!order, rrw: why, lg });
+}
+
+// صلة كل دقيقة بالتي تليها في اللقاء (تشابه متجهيهما)، وحدّ التغيّر في كل لقاء من توزيع صلاته نفسه
+function cosRows(a, b) {
+  const v = mem.vec, dim = mem.meta.dim;
+  let s = 0, na = 0, nb = 0;
+  const oa = a * dim, ob = b * dim;
+  for (let i = 0; i < dim; i++) { const x = v[oa + i], y = v[ob + i]; s += x * y; na += x * x; nb += y * y; }
+  return na && nb ? s / Math.sqrt(na * nb) : 0;
+}
+// يعيد صلة الدقيقة m بما بعدها: إن غابت الدقيقة التالية (دقيقة فارغة لم تدخل الفهرس) يُقارن بالتي بعدها
+function lectureLinks(lec) {
+  mem.links = mem.links || new Map();
+  if (mem.links.has(lec)) return mem.links.get(lec);
+  const mins = mem.meta.ids.filter(x => x[0] === lec).map(x => x[1]).sort((a, b) => a - b);
+  const link = new Map(), vals = [];
+  for (let i = 0; i < mins.length - 1; i++) {
+    const a = mins[i], b = mins[i + 1];
+    if (b - a > 2) continue;                       // فجوة طويلة: تغيّر في الموضوع
+    const v = cosRows(mem.rowOf.get(lec + ':' + a), mem.rowOf.get(lec + ':' + b));
+    link.set(a, { to: b, v }); vals.push(v);
+  }
+  vals.sort((x, y) => x - y);
+  const cut = vals.length ? vals[Math.floor(vals.length * CLIP_BREAK_Q)] : 1;
+  const out = { link, cut, prev: new Map([...link].map(([a, x]) => [x.to, { to: a, v: x.v }])) };
+  mem.links.set(lec, out);
+  return out;
+}
+// المقطع من s إلى e يمتد قبلها قليلًا وبعدها ما دام الكلام متصلًا، بين CLIP_MIN وCLIP_MAX دقيقة
+function extendClip(lec, s, e) {
+  const L = lectureLinks(lec);
+  let start = s, end = e;
+  while (s - start < CLIP_BACK) {
+    const p = L.prev.get(start);
+    if (!p || p.v < L.cut || end - p.to + 1 > CLIP_MAX) break;
+    start = p.to;
+  }
+  while (true) {
+    const n = L.link.get(end);
+    if (!n || n.v < L.cut || n.to - start + 1 > CLIP_MAX) break;
+    end = n.to;
+  }
+  if (end - start + 1 < CLIP_MIN) end = start + CLIP_MIN - 1;
+  return [start, end];
 }
 
 // النموذج يرجع أرقام المرشحين الأنسب للسؤال بالترتيب؛ يُكمَّل الباقي بترتيب المتجهات
