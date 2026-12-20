@@ -342,6 +342,22 @@ async function handleSearch(req, env, ctx) {
   return json(req, { r: results, rr: !!order, rrw: why, lg });
 }
 
+// نص المقطع كاملًا للقراءة: نص كل دقيقة من دقائقه الموجودة في الفهرس (الدقائق الفارغة لا نص لها)
+async function handleClip(req, env) {
+  const url = new URL(req.url);
+  const lec = url.searchParams.get('l') || '';
+  const s = Number(url.searchParams.get('s')), e = Number(url.searchParams.get('e'));
+  if (!/^[A-Za-z0-9]{2,8}$/.test(lec) || !(s >= 1) || !(e >= s) || e - s + 1 > CLIP_MAX) return json(req, { error: 'bad' }, 400);
+  const ip = req.headers.get('CF-Connecting-IP') || 'x';
+  if (tooMany('c:' + ip, HOUR_LIMIT * 2)) return json(req, { error: 'busy' }, 429);
+  const meta = await loadIndex(env);
+  if (!meta) return json(req, { error: 'no-index' }, 503);
+  const lt = await lectureTexts(env, lec);
+  const m = {};
+  for (let n = s; n <= e; n++) if (lt.t[n]) m[n] = lt.t[n];
+  return json(req, { m });
+}
+
 // صلة كل دقيقة بالتي تليها في اللقاء (تشابه متجهيهما)، وحدّ التغيّر في كل لقاء من توزيع صلاته نفسه
 function cosRows(a, b) {
   const v = mem.vec, dim = mem.meta.dim;
@@ -612,6 +628,7 @@ export default {
     const path = new URL(req.url).pathname;
     try {
       if (req.method === 'GET' && path === '/search') return await handleSearch(req, env, ctx);
+      if (req.method === 'GET' && path === '/clip') return await handleClip(req, env);
       if (req.method === 'POST' && path === '/log/open') return await handleLogOpen(req, env);
       if (req.method === 'POST' && path === '/log/list') return await handleLogList(req, env);
       if (req.method === 'POST' && path.startsWith('/admin/')) return await handleAdmin(req, env, path);
