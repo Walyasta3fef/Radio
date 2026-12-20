@@ -26,7 +26,7 @@ const ADMIN_FAILS = 10;      // محاولات كلمة مرور خاطئة في
 const CLIP_MIN = 2;          // أقصر مقطع بالدقائق
 const CLIP_MAX = 30;         // أطول مقطع بالدقائق
 const CLIP_JOIN = 8;         // نتيجتان من لقاء واحد بينهما هذا العدد من الدقائق أو أقل تصيران مقطعًا واحدًا
-const CLIP_BACK = 3;         // يرجع المقطع قبل أول نتيجة بحد أقصى هذا العدد، ليبدأ من أول الكلام دون انتظار طويل
+const CLIP_BACK = 1;         // يبدأ المقطع من أقوى نتيجة فيه، أو قبلها بدقيقة واحدة فقط إن كان الكلام متصلًا
 const CLIP_BREAK_Q = 0.35;   // في كل لقاء: أضعف 35% من الصلات بين الدقائق المتتالية تُعدّ تغيّرًا محتملًا في الموضوع
 const RERANK_DAY_MAX = 300;  // الترتيب الذكي يستهلك أغلب الرصيد المجاني: يتوقف بعد هذا العدد في اليوم (بتوقيت UTC)،
                              // فيبقى الرصيد لموديل المعنى ويستمر البحث بالمعنى بالترتيب العادي
@@ -322,11 +322,17 @@ async function handleSearch(req, env, ctx) {
     }
   }
   // امتداد كل مقطع بالكلام المتصل، ثم دمج مقطعين من لقاء واحد صارا متلاصقين بعد الامتداد
+  // بداية المقطع: أقوى نتيجة في المجموعة (أعلاها ترتيبًا)، فلا تسحب النتائج الأضعف قبلها البداية إلى الوراء.
+  // النتائج الأضعف بعدها تبقى داخل المقطع، والتي قبلها تخرج منه
   const clips = [];
   for (const g of groups) {
-    const [s0, e0] = extendClip(g.l, g.s, g.e);
-    const near = clips.find(x => x.l === g.l && s0 <= x.e + 1 && e0 >= x.s - 1 && Math.max(x.e, e0) - Math.min(x.s, s0) + 1 <= CLIP_MAX);
-    if (near) { near.s = Math.min(near.s, s0); near.e = Math.max(near.e, e0); continue; }
+    const [s0, e0] = extendClip(g.l, g.best.m, Math.max(g.e, g.best.m));
+    const near = clips.find(x => x.l === g.l && s0 <= x.e + 1 && e0 >= x.s - 1);
+    if (near) {
+      // مقطع أضعف ملاصق لمقطع أقوى من اللقاء نفسه: يُضم ما بعد بدايته فقط، وما قبلها يُترك
+      if (e0 > near.e && e0 - near.s + 1 <= CLIP_MAX) near.e = e0;
+      continue;
+    }
     clips.push({ l: g.l, s: s0, e: e0, best: g.best });
     if (clips.length >= TOP) break;
   }
