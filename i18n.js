@@ -80,6 +80,9 @@ const STRINGS = {
   miniClose: 'إخفاء المشغّل',
   coreTitle: 'الأساسيات',
   continueTitle: 'تابع من حيث توقفت',
+  nextStep: 'خطوتك التالية',
+  keepListening: 'تابِع الاستماع',
+  startNow: 'ابدأ',
   weekBetter: 'سبقتَ {p}% من المستمعين هذا الأسبوع',
   communityWeek: 'استمع المجتمع هذا الأسبوع {n} ساعة',
   pathTitle: 'طريقك',
@@ -407,6 +410,7 @@ const STRINGS = {
   introTitle: 'ابدأ من هنا',
   introNever: 'لا تظهر مرة أخرى',
   introOk: 'حسنًا',
+  introStartFirst: 'ابدأ اللقاء الأول',
   intro3: 'اختر رمز دخول ليُحفظ تقدمك.',
   introPrivacy: 'لا نعرف من أنت: لا نطلب اسمًا ولا بريدًا ولا رقم هاتف. نحفظ تقدّمك في الاستماع دون أي معلومة تدل عليك، ونستفيد من الأرقام مجتمعةً لتحسين الكورس.',
   introGotIt: 'فهمت',
@@ -629,7 +633,7 @@ const STRINGS = {
 
   // البحث في كلام اللقاءات
   searchBtn: 'البحث في اللقاءات',
-  searchPlaceholder: 'ابحث عمّا يشغلك في كلام الكوتش',
+  searchPlaceholder: 'ابحث في كلام الكوتش',
   semHead: 'أقرب المقاطع من كلام الكوتش',
   semMinute: 'الدقيقة {m}',
   semPlay: 'استمع من الدقيقة {m}',

@@ -2553,6 +2553,47 @@ function ContinueCard({ player }) {
     if (!(mine && player.variant === 'normal')) playContinue(player, id);
     player.setSkipSil(true);
   };
+  const silBtn = sil.ready && html`<button className=${'sil-mini' + (sil.on ? ' on' : '')} role="switch" aria-checked=${sil.on}
+      aria-label=${t('skipSilences')} onClick=${() => (sil.on ? player.setSkipSil(false) : setSilAsk(true))}>
+    <${Icon} name="cut" size=${14} />
+  </button>`;
+  const silModal = silAsk && html`<${SilAskModal} onStay=${() => setSilAsk(false)} onGo=${silGo} />`;
+
+  // «خطوتك التالية»: ما دامت الأساسيات لم تكتمل والبطاقة على أحدها، تظهر بطاقة كبيرة بزر واضح.
+  // بعد إكمال الأساسيات يختار المستمع اللقاءات حسب أهمية العنوان له، فتعود البطاقة المعتادة «تابع من حيث توقفت»
+  const coreDone = COURSE_HEAD.filter(c => progress.isDone(c)).length;
+  if (!lap && coreDone < COURSE_HEAD.length && COURSE_HEAD.includes(id)) {
+    const heard = pos > 0 || progress.percent(id) > 0;
+    const busy = mine && (player.status === 'loading' || player.status === 'next');
+    return html`<section className="section">
+      <div className=${'card tint-course next-step' + (active ? ' card-active' : '')}>
+        <div className="ns-top">
+          <span className="ns-label">${active ? t('playingHere') : t('nextStep')}</span>
+          <span className="ns-path" aria-label=${t('coreTitle') + ': ' + t('doneOf', { done: coreDone, count: COURSE_HEAD.length })}>
+            <span aria-hidden="true">${t('coreTitle')}</span>
+            <span className="ns-dots" aria-hidden="true">${COURSE_HEAD.map(c => html`<i key=${c}
+              className=${progress.isDone(c) ? 'd' : c === id ? 'c' : ''}></i>`)}</span>
+          </span>
+        </div>
+        <button className="ns-title" onClick=${() => go(lectureHash(id, 'normal'))}>${l.title}</button>
+        <div className="ns-prog">
+          ${heard && pos > 0 && html`<span className="cc-bar" aria-hidden="true"><span style=${{ width: pct + '%' }}></span></span>`}
+          <span>${t('minutesLeft', { n: left })}</span>
+        </div>
+        ${better != null && html`<span className="cc-better">${t('weekBetter', { p: better })}</span>`}
+        <div className="ns-actions">
+          <button className=${'cta ns-cta' + (active && !busy ? ' play-btn-glow' : '')}
+              onClick=${() => { haptic(); active ? player.stop() : playContinue(player, id); }}>
+            ${busy ? html`<span className="spinner"></span>` : html`<${PlayIcon} on=${active} size=${15} />`}
+            <span>${active ? t('pause') : heard ? t('keepListening') : t('startNow')}</span>
+          </button>
+          ${silBtn}
+        </div>
+      </div>
+      ${silModal}
+    </section>`;
+  }
+
   return html`<section className="section">
     <div className=${'card tint-course continue-card' + (active ? ' card-active' : '')}>
       <button className="cc-info" onClick=${() => go(lectureHash(id, 'normal'))}>
@@ -2567,13 +2608,10 @@ function ContinueCard({ player }) {
       <div className="cc-side">
         <${PlayButton} size=${44} active=${active || (mine && player.status === 'loading')} status=${mine ? player.status : null}
           onClick=${() => (active ? player.stop() : playContinue(player, id))} />
-        ${sil.ready && html`<button className=${'sil-mini' + (sil.on ? ' on' : '')} role="switch" aria-checked=${sil.on}
-            aria-label=${t('skipSilences')} onClick=${() => (sil.on ? player.setSkipSil(false) : setSilAsk(true))}>
-          <${Icon} name="cut" size=${14} />
-        </button>`}
+        ${silBtn}
       </div>
     </div>
-    ${silAsk && html`<${SilAskModal} onStay=${() => setSilAsk(false)} onGo=${silGo} />`}
+    ${silModal}
   </section>`;
 }
 
@@ -2603,6 +2641,12 @@ function HomePage({ player, users }) {
     setIntroOff(true);
   };
   const showIntro = !introOff;
+  // «ابدأ اللقاء الأول»: لمن لم يبدأ بعد؛ يغلق الرسالة حتى الغد ويشغّل أول لقاء في الكورس ويفتح صفحته
+  const startFirst = () => {
+    closeIntro(false);
+    playContinue(player, COURSE_ORDER[0]);
+    go('#/lecture/' + COURSE_ORDER[0]);
+  };
 
   // تذكير بالاسم الخاص بعد 20 دقيقة استماع دون حساب، ويعود بعد أسبوع إن أُغلق
   const [nudgeOff, setNudgeOff] = useState(() => Date.now() - parseInt(storage.get(NUDGE_KEY) || '0', 10) < NUDGE_AGAIN_MS);
@@ -2625,7 +2669,6 @@ function HomePage({ player, users }) {
     <header className="hero">
       <h1>${t('appName')}</h1>
     </header>
-    <${SearchBar} />
 
     ${showIntro && html`<div className="modal-back" role="presentation">
       <div className="modal intro" role="dialog" aria-modal="true" aria-labelledby="intro-title">
@@ -2635,6 +2678,9 @@ function HomePage({ player, users }) {
           ${!account.loggedIn && html`<li>${t('intro3')}</li>`}
           <li>${t('introPrivacy')}</li>
         </ul>
+        ${!progress.hasAny() && html`<button className="cta intro-start" onClick=${startFirst}>
+          <${Icon} name="play" size=${14} /><span>${t('introStartFirst')}</span>
+        </button>`}
         <div className="modal-actions">
           <button className="small-btn" onClick=${() => closeIntro(false)}>${t('introOk')}</button>
           <button className="link-btn muted" onClick=${() => closeIntro(true)}>${t('introNever')}</button>
@@ -2655,7 +2701,7 @@ function HomePage({ player, users }) {
     <section className="section">
       <div className=${'card tint-radio radio-row' + (mode === 'fast' ? ' mode-fast' : '') + (rv.active ? ' card-active' : '')}>
         <div className="rr-main">
-          <${PlayButton} size=${46} active=${rv.active} status=${rv.status} onClick=${() => player.toggleRadio(mode)} />
+          <${PlayButton} size=${36} active=${rv.active} status=${rv.status} onClick=${() => player.toggleRadio(mode)} />
           <div className="rr-mid">
             <div className="rr-head">
               <b>${t('radioSection')}</b><${LiveBadge} behind=${rv.behind} onGoLive=${player.goLive} short=${true} />
