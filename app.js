@@ -749,6 +749,13 @@ function usePlayer(volume) {
     syncAndPlay();
   }, [syncAndPlay]);
 
+  // تجهيز لقاء في المشغّل دون تشغيله: عند فتح الموقع يظهر الشريط واقفًا على آخر لقاء كان يُسمع
+  const cueLecture = useCallback((id, v = 'normal') => {
+    if (modeRef.current || wantPlayRef.current || !LECTURE_BY_ID[id]) return;
+    switchTo('lecture', id, v);
+    updateStatus('idle');
+  }, [updateStatus]);
+
   const toggleLecture = useCallback((id, v = 'normal') => {
     if (wantPlayRef.current && modeRef.current === 'lecture' && lectureRef.current === id && variantRef.current === v) {
       if (statusRef.current === 'blocked') return loadLecture();
@@ -1061,7 +1068,7 @@ function usePlayer(volume) {
   return {
     audioRef, mode, lectureId, variant, isPlaying, status, live, shifted, currentTime, skipSil, setSkipSil, skipSilNow: applySkipSil,
     slowNet, hideSlowNet: () => setSlowNet(null),
-    toggleRadio, goLive, toggleLecture, playLecture, seekLecture, skip, stop, retry,
+    toggleRadio, goLive, toggleLecture, playLecture, cueLecture, seekLecture, skip, stop, retry,
   };
 }
 
@@ -2559,18 +2566,6 @@ function ContinueCard({ player }) {
     <${Icon} name="cut" size=${14} />
   </button>`;
   const silModal = silAsk && html`<${SilAskModal} onStay=${() => setSilAsk(false)} onGo=${silGo} />`;
-  // «أو تابع …»: آخر لقاء فتحه إن كان غير الذي في البطاقة وتوقف في وسطه، رابط صغير لا زر أساسي
-  const altId = progress.lastId();
-  const altPos = altId ? progress.position(altId) || 0 : 0;
-  const alt = altId && altId !== id && COURSE_ORDER.includes(altId) && altPos > 0
-    && (!progress.isDone(altId) || progress.midListen(altId))
-    && (() => {
-      // العنوان وحده يُختصر إن طال، ويبقى الوقت ظاهرًا
-      const [pre, post] = t('orContinue', { title: '\u0000', t: '\u2066' + fmtTime(altPos) + '\u2069' }).split('\u0000');
-      return html`<button className="cc-alt" onClick=${() => { haptic(); playContinue(player, altId); }}>
-        <span>${pre}</span><span className="cc-alt-t">${LECTURE_BY_ID[altId].title}</span><span>${post}</span>
-      </button>`;
-    })();
 
   // «خطوتك التالية»: ما دامت الأساسيات لم تكتمل والبطاقة على أحدها، تظهر بطاقة كبيرة بزر واضح.
   // بعد إكمال الأساسيات يختار المستمع اللقاءات حسب أهمية العنوان له، فتعود البطاقة المعتادة «تابع من حيث توقفت»
@@ -2602,7 +2597,6 @@ function ContinueCard({ player }) {
           </button>
           ${silBtn}
         </div>
-        ${alt}
       </div>
       ${silModal}
     </section>`;
@@ -2625,7 +2619,6 @@ function ContinueCard({ player }) {
         ${silBtn}
       </div>
     </div>
-    ${alt}
     ${silModal}
   </section>`;
 }
@@ -6201,8 +6194,9 @@ function MiniPlayer({ player, route }) {
   if (isLecture && route.page === 'lecture' && route.id === player.lectureId && route.variant === player.variant) return null;
   if (!isLecture && route.page === 'radio' && route.mode === player.mode) return null;
   // في الرئيسية لا يتكرر ما يظهر في كارتيها: الراديو دائمًا، ولقاء الكورس الذي يعرضه كارت «تابع»
+  // (لقاء الكورس يظهر في الكارت ما دام يُسمع، أو إن كان هو اللقاء الذي عليه الدور؛ غير ذلك يبقى في الشريط ليكمله منه)
   if (route.page === 'home' && (!isLecture || (player.variant === 'normal' && COURSE_ORDER.includes(player.lectureId)
-    && (player.isPlaying || player.status === 'loading' || progress.midListen(player.lectureId))))) return null;
+    && (player.isPlaying || player.status === 'loading' || player.lectureId === progress.continueId())))) return null;
   const id = isLecture ? player.lectureId : (player.live && player.live.track.id);
   if (!id || !LECTURE_BY_ID[id]) return null;
   const paused = !player.isPlaying;
@@ -6278,6 +6272,12 @@ function App() {
   const player = usePlayer(1);
   mentionPlayer = player;
   useSemQueueWatch(player, route);
+  // عند فتح الموقع: يظهر المشغّل أسفل الشاشة واقفًا على آخر لقاء كان يسمعه، من موضعه، ولا يعمل وحده.
+  // لا يُستعاد الراديو، ولا لقاء مكتمل إلا إن توقف قبل آخره
+  useEffect(() => {
+    const id = progress.lastId();
+    if (id && progress.position(id) > 0 && (!progress.isDone(id) || progress.midListen(id))) player.cueLecture(id);
+  }, []);
   feedbackContext = {
     page: route.page, mode: player.mode || null, st: player.status || null, playing: !!player.isPlaying,
     // اللقاء المشغّل أو المفتوح، ونسخته (normal أو fast)

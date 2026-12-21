@@ -81,7 +81,6 @@ const STRINGS = {
   miniStop: 'إغلاق المشغّل',
   coreTitle: 'الأساسيات',
   continueTitle: 'تابع من حيث توقفت',
-  orContinue: 'أو تابع {title} من {t}',
   nextStep: 'خطوتك التالية',
   keepListening: 'تابِع الاستماع',
   startNow: 'ابدأ',
