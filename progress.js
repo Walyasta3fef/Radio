@@ -464,10 +464,12 @@ const progress = (() => {
     return p > 0 && p < l.normal - 60;
   }
 
+  // «تابع من حيث توقفت» يتبع ترتيب الكورس دائمًا: أول لقاء لم يكتمل بالترتيب (الأساسيات ثم الباقي)،
+  // واللقاء المكتمل خارج الترتيب (من البحث مثلًا) يُتخطّى عند الوصول إليه.
+  // آخر لقاء فتحه ووصل فيه إلى 95% دون أن يبلغ آخره يُعدّ غير مكتمل هنا، فيُكمل آخره إن جاء دوره.
   // وبعد إكمال الكورس: آخر لقاء فتحه ولم يكمله في الجولة الحالية، وإلا أول لقاء بالترتيب لم يكمله فيها
   function continueId() {
-    if (state.last && LECTURE_BY_ID[state.last] && (!isDone(state.last) || midListen(state.last))) return state.last;
-    const first = COURSE_ORDER.find(id => !isDone(id));
+    const first = COURSE_ORDER.find(id => !isDone(id) || (id === state.last && midListen(id)));
     if (first) return first;
     const L = lap();
     if (!L) return null;
@@ -477,6 +479,8 @@ const progress = (() => {
 
   // هل بدأ الكورس فعلًا (فتح لقاء منه)
   const hasAny = () => !!state.last;
+  // آخر لقاء فتحه من الكورس
+  const lastId = () => (state.last && LECTURE_BY_ID[state.last] ? state.last : null);
 
   // دمج تقدّم محفوظ على جهاز آخر دون فقدان أي جزء من الجهتين
   function merge(remote) {
@@ -619,7 +623,7 @@ const progress = (() => {
 
   return {
     tzInfo, tzSave, tzWatched,
-    MAX_LEVEL, record, addTime, doneSkipped, rounds, level, courseTimes, roundPct, roundSegments, roundResume, lap, midListen, congratsSeen, setCongratsSeen, stats, nextUnheard, seenAt, markSeen, legacySeconds, setPosition, position, setFastPosition, fastPosition, percent, segments, isDone, summary, continueId, hasAny,
+    MAX_LEVEL, record, addTime, doneSkipped, rounds, level, courseTimes, roundPct, roundSegments, roundResume, lap, midListen, congratsSeen, setCongratsSeen, stats, nextUnheard, seenAt, markSeen, legacySeconds, setPosition, position, setFastPosition, fastPosition, percent, segments, isDone, summary, continueId, hasAny, lastId,
     merge, exportState, exportSummary, reset, subscribe, save,
     get rev() { return rev; },
   };

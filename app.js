@@ -2530,9 +2530,10 @@ function ContinueCard({ player }) {
   useProgressVersion();
   useWeeklyVersion();
   const better = weekly.better();
-  // لقاء الكورس الذي في المشغّل يبقى في البطاقة ما دام يُسمع أو توقف في وسطه، ولو تجاوز 95%
+  // لقاء الكورس الذي في المشغّل يبقى في البطاقة ما دام يُسمع. وإن توقف، تعود البطاقة إلى ترتيب الكورس
+  // (أول لقاء لم يكتمل)، ويظهر اللقاء الذي توقف فيه في سطر صغير تحتها
   const cur = player.mode === 'lecture' && player.variant === 'normal' && COURSE_ORDER.includes(player.lectureId)
-    && (player.isPlaying || player.status === 'loading' || progress.midListen(player.lectureId)) ? player.lectureId : null;
+    && (player.isPlaying || player.status === 'loading') ? player.lectureId : null;
   const id = cur || progress.continueId();
   if (!id) return null;
   const l = LECTURE_BY_ID[id];
@@ -2558,6 +2559,18 @@ function ContinueCard({ player }) {
     <${Icon} name="cut" size=${14} />
   </button>`;
   const silModal = silAsk && html`<${SilAskModal} onStay=${() => setSilAsk(false)} onGo=${silGo} />`;
+  // «أو تابع …»: آخر لقاء فتحه إن كان غير الذي في البطاقة وتوقف في وسطه، رابط صغير لا زر أساسي
+  const altId = progress.lastId();
+  const altPos = altId ? progress.position(altId) || 0 : 0;
+  const alt = altId && altId !== id && COURSE_ORDER.includes(altId) && altPos > 0
+    && (!progress.isDone(altId) || progress.midListen(altId))
+    && (() => {
+      // العنوان وحده يُختصر إن طال، ويبقى الوقت ظاهرًا
+      const [pre, post] = t('orContinue', { title: '\u0000', t: '\u2066' + fmtTime(altPos) + '\u2069' }).split('\u0000');
+      return html`<button className="cc-alt" onClick=${() => { haptic(); playContinue(player, altId); }}>
+        <span>${pre}</span><span className="cc-alt-t">${LECTURE_BY_ID[altId].title}</span><span>${post}</span>
+      </button>`;
+    })();
 
   // «خطوتك التالية»: ما دامت الأساسيات لم تكتمل والبطاقة على أحدها، تظهر بطاقة كبيرة بزر واضح.
   // بعد إكمال الأساسيات يختار المستمع اللقاءات حسب أهمية العنوان له، فتعود البطاقة المعتادة «تابع من حيث توقفت»
@@ -2589,6 +2602,7 @@ function ContinueCard({ player }) {
           </button>
           ${silBtn}
         </div>
+        ${alt}
       </div>
       ${silModal}
     </section>`;
@@ -2611,6 +2625,7 @@ function ContinueCard({ player }) {
         ${silBtn}
       </div>
     </div>
+    ${alt}
     ${silModal}
   </section>`;
 }
