@@ -78,6 +78,7 @@ const STRINGS = {
   yesterdayAt: 'أمس {t}',
   dateAt: '{d}، {t}',
   miniClose: 'إخفاء المشغّل',
+  miniStop: 'إغلاق المشغّل',
   coreTitle: 'الأساسيات',
   continueTitle: 'تابع من حيث توقفت',
   nextStep: 'خطوتك التالية',

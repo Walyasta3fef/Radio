@@ -6200,8 +6200,14 @@ function MiniPlayer({ player, route }) {
     if (isLecture) player.playLecture(id, player.variant);
     else player.toggleRadio(player.mode);
   };
+  // علامة الإغلاق ظاهرة دائمًا: توقف الصوت إن كان يعمل وتخفي الشريط حتى يبدأ تشغيل جديد
+  const close = () => { haptic(); if (!paused) player.stop(); setClosed(true); };
+  // خط التقدّم أعلى الشريط: موضع الاستماع في اللقاء أو في مادة الراديو الحالية
+  const dur = isLecture ? (LECTURE_BY_ID[id][player.variant === 'fast' ? 'fast' : 'normal'] || 0)
+    : (player.live && player.live.track.duration) || 0;
+  const pct = dur ? Math.max(0, Math.min(100, (player.currentTime || 0) / dur * 100)) : 0;
   return html`<div className=${'mini' + (isLecture ? '' : ' mini-radio') + (player.mode === 'fast' ? ' mode-fast' : '') + (fastCourse ? ' variant-fast' : '') + (paused ? ' mini-paused' : '')}>
-    ${paused && html`<button className="mini-x" onClick=${() => setClosed(true)} aria-label=${t('miniClose')}>×</button>`}
+    <span className="mini-prog" aria-hidden="true"><i style=${{ width: pct + '%' }}></i></span>
     <button className="mini-info" onClick=${(e) => openFromMini(target, e.currentTarget.closest('.mini'))}>
       <b>${fastCourse ? t('courseFast') : t(MODE_LABEL[player.mode])}</b>
       <span>${LECTURE_BY_ID[id].title}</span>
@@ -6209,6 +6215,7 @@ function MiniPlayer({ player, route }) {
     <button className="mini-btn" onClick=${() => { haptic(); toggle(); }} aria-label=${t(paused ? 'play' : 'pause')}>
       ${busy ? html`<span className="spinner small"></span>` : html`<${PlayIcon} on=${!paused} size=${18} />`}
     </button>
+    <button className="mini-x" onClick=${close} aria-label=${t('miniStop')}>×</button>
   </div>`;
 }
 

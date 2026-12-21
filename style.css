@@ -571,35 +571,39 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid 
 .modal .cta { margin-top: 4px; }
 
 /* =====================
-   المشغّل العائم: كبسولة في منتصف أسفل الشاشة، أضيق من الكروت، بظل قوي وحدّ بلون ما يُسمع
+   المشغّل: شريط ثابت بعرض الشاشة أسفلها (فوق شريط التنقل إن وُجد)، لونه أفتح من الصفحة والكروت،
+   بخط فاصل وظل من فوق، وخط تقدّم رفيع في أعلاه، وعلامة إغلاق في طرفه
    ===================== */
 .mini {
   position: fixed; z-index: 30;
-  left: 50%; transform: translateX(-50%); bottom: calc(var(--nav-h) + 10px + env(safe-area-inset-bottom));
-  width: min(76%, 340px);
+  left: 50%; transform: translateX(-50%); width: 100%; max-width: 440px;
+  bottom: calc(var(--nav-h) + 4px + env(safe-area-inset-bottom));
   display: flex; align-items: center; gap: 10px;
-  background: rgba(27, 42, 35, .96);
-  border-radius: 999px; padding: 6px 6px 6px 14px;
-  box-shadow: 0 14px 34px -8px rgba(0, 0, 0, .85), 0 0 0 1px var(--course-line);
+  background: #253B31;
+  padding: 9px 16px 9px 8px;
+  box-shadow: 0 -10px 24px -6px rgba(0, 0, 0, .7), 0 -1px 0 rgba(255, 255, 255, .12);
 }
-.mini-radio { box-shadow: 0 14px 34px -8px rgba(0, 0, 0, .85), 0 0 0 1px rgba(var(--radio-rgb), .45); }
+@media (min-width: 441px) { .mini { box-shadow: 0 -10px 24px -6px rgba(0, 0, 0, .7), 0 -1px 0 rgba(255, 255, 255, .12), 1px 0 0 var(--line), -1px 0 0 var(--line); } }
+.app:not(:has(.bottom-nav)) .mini { bottom: 0; padding-bottom: calc(9px + env(safe-area-inset-bottom)); }
 /* مسافة أسفل الصفحة حتى لا يغطي المشغّل آخر محتواها */
-.app:has(.mini) .page { padding-bottom: calc(var(--nav-h) + 96px); }
-.app:not(:has(.bottom-nav)) .mini { bottom: calc(18px + env(safe-area-inset-bottom)); }
-.mini-info { flex: 1; min-width: 0; text-align: right; display: flex; flex-direction: column; padding: 2px 6px; }
-.mini-info b { font-size: 13px; }
-.mini-info span { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.app:has(.mini) .page { padding-bottom: calc(var(--nav-h) + 84px); }
+.mini-prog { position: absolute; top: 0; inset-inline: 0; height: 3px; background: rgba(255, 255, 255, .10); pointer-events: none; }
+.mini-prog i { display: block; height: 100%; background: var(--course); transition: width 1s linear; }
+.mini-radio .mini-prog i { background: var(--radio); }
+.mini-info { flex: 1; min-width: 0; text-align: right; display: flex; flex-direction: column; padding: 2px 0; }
+.mini-info b { font-size: 13.5px; }
+.mini-info span { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mini-btn {
-  width: 44px; height: 44px; border-radius: 50%; flex-shrink: 0;
+  width: 46px; height: 46px; border-radius: 50%; flex-shrink: 0;
   display: flex; align-items: center; justify-content: center;
   background: var(--course); color: var(--course-ink);
 }
 .mini-radio .mini-btn { background: var(--radio); color: var(--radio-ink); }
-/* المشغّل الموقوف: زر صغير لإخفائه */
+/* علامة الإغلاق: توقف الصوت وتخفي الشريط */
 .mini-x {
-  width: 28px; height: 28px; border-radius: 50%; flex-shrink: 0;
+  width: 40px; height: 40px; border-radius: 50%; flex-shrink: 0;
   display: flex; align-items: center; justify-content: center;
-  color: var(--muted); font-size: 20px; line-height: 1; margin-inline-start: -6px;
+  color: var(--muted); font-size: 24px; line-height: 1;
 }
 .mini-x:hover { color: var(--text); }
 
@@ -1775,3 +1779,6 @@ button:active:not(:disabled) { scale: var(--press, .95); }
 .clip-min-t { font-size: 15px; line-height: 2; margin: 0; }
 .clip-min-t mark { background: rgba(var(--radio-rgb), .16); color: var(--text); border-radius: 4px; padding: 0 2px; font-weight: 600; }
 .clip-now { position: sticky; bottom: 4px; display: block; margin: 10px auto 0; padding: 8px 16px; border-radius: 999px; background: var(--course); color: var(--course-ink); font-size: 13px; font-weight: 800; box-shadow: 0 8px 20px -8px rgba(0,0,0,.6); }
+
+/* المشغّل فوق شريط التنقل: مسافة تكفي الاثنين حتى لا يُغطّى آخر الصفحة (v116) */
+.app:has(.bottom-nav):has(.mini) .page { padding-bottom: calc(var(--nav-h) + 88px + env(safe-area-inset-bottom)); }
