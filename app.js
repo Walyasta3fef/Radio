@@ -2537,11 +2537,9 @@ function ContinueCard({ player }) {
   useProgressVersion();
   useWeeklyVersion();
   const better = weekly.better();
-  // لقاء الكورس الذي في المشغّل يبقى في البطاقة ما دام يُسمع. وإن توقف، تعود البطاقة إلى ترتيب الكورس
-  // (أول لقاء لم يكتمل)، ويظهر اللقاء الذي توقف فيه في سطر صغير تحتها
-  const cur = player.mode === 'lecture' && player.variant === 'normal' && COURSE_ORDER.includes(player.lectureId)
-    && (player.isPlaying || player.status === 'loading') ? player.lectureId : null;
-  const id = cur || progress.continueId();
+  // البطاقة تعرض دائمًا اللقاء الذي عليه الدور في ترتيب الكورس، ولا تتبع ما يعمل في المشغّل؛
+  // أي لقاء آخر يُسمع يبقى في الشريط أسفل الشاشة
+  const id = progress.continueId();
   if (!id) return null;
   const l = LECTURE_BY_ID[id];
   const started = progress.hasAny();
@@ -6194,9 +6192,8 @@ function MiniPlayer({ player, route }) {
   if (isLecture && route.page === 'lecture' && route.id === player.lectureId && route.variant === player.variant) return null;
   if (!isLecture && route.page === 'radio' && route.mode === player.mode) return null;
   // في الرئيسية لا يتكرر ما يظهر في كارتيها: الراديو دائمًا، ولقاء الكورس الذي يعرضه كارت «تابع»
-  // (لقاء الكورس يظهر في الكارت ما دام يُسمع، أو إن كان هو اللقاء الذي عليه الدور؛ غير ذلك يبقى في الشريط ليكمله منه)
-  if (route.page === 'home' && (!isLecture || (player.variant === 'normal' && COURSE_ORDER.includes(player.lectureId)
-    && (player.isPlaying || player.status === 'loading' || player.lectureId === progress.continueId())))) return null;
+  // (اللقاء الذي عليه الدور في الكورس يظهر في الكارت، فلا يتكرر في الشريط؛ أي لقاء غيره يبقى في الشريط، شغالًا أو موقوفًا)
+  if (route.page === 'home' && (!isLecture || (player.variant === 'normal' && player.lectureId === progress.continueId()))) return null;
   const id = isLecture ? player.lectureId : (player.live && player.live.track.id);
   if (!id || !LECTURE_BY_ID[id]) return null;
   const paused = !player.isPlaying;
