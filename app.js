@@ -1274,7 +1274,7 @@ const ICON_PATHS = {
   key: html`<g><circle cx="7.5" cy="15.5" r="4.5"></circle><path d="M10.7 12.3L20 3"></path><path d="M16 7l3 3"></path><path d="M14 9l2 2"></path></g>`,
   scale: html`<g><path d="M12 4v16M7 20h10M5 7h14"></path><path d="M5 7l-3 6a3 3 0 0 0 6 0zM19 7l-3 6a3 3 0 0 0 6 0z"></path></g>`,
   x: html`<path d="M6 6l12 12M18 6L6 18"></path>`,
-  share: html`<g><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"></path></g>`,
+  link: html`<g><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"></path><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"></path></g>`,
   cut: html`<g><circle cx="6" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><path d="M20 4L8.12 15.88M14.47 14.48L20 20M8.12 8.12L12 12"></path></g>`,
   crown: html`<path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5z"></path>`,
   leaf: html`<g><path d="M6 18C6 10 11 5.5 19 5c.2 8-4.6 13-12 13z"></path><path d="M6 18c2.6-3.6 5.4-6.2 9-8.4"></path></g>`,
@@ -2913,23 +2913,23 @@ function flashToast(msg) {
   setTimeout(() => el.remove(), 2200);
 }
 function copyText(text) {
-  if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text);
-  return new Promise((ok, fail) => {
+  // النسخ القديم عبر مربع نص مخفي، إن لم تتوفر الحافظة الحديثة أو رفضت
+  const legacy = () => new Promise((ok, fail) => {
     const ta = document.createElement('textarea');
     ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
     document.body.appendChild(ta); ta.select();
     try { document.execCommand('copy') ? ok() : fail(); } catch (e) { fail(e); } finally { ta.remove(); }
   });
+  if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text).catch(legacy);
+  return legacy();
 }
-function shareLecture(lid, sec) {
-  const lec = LECTURE_BY_ID[lid];
-  if (!lec) return;
+// نسخ رابط اللقاء من لحظة محددة: الرابط وحده، بلا قائمة مشاركة ولا نص مرافق، لأن الموضوع خاص.
+// الوقت بتوقيت اللقاء الأصلي، فهو صحيح ولو كان «حذف السكتات» يعمل (القفز يحدث في الملف نفسه)
+function copyLectureLink(lid, sec) {
+  if (!LECTURE_BY_ID[lid]) return;
   sec = Math.max(0, Math.floor(Number(sec) || 0));
   const url = location.origin + location.pathname + '#/lecture/' + lid + '?t=' + sec;
-  const text = t('shareText', { title: lec.title, m: Math.floor(sec / 60) + 1 });
-  const phone = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
-  if (phone && navigator.share) { navigator.share({ title: lec.title, text, url }).catch(() => {}); return; }
-  copyText(text + '\n' + url).then(() => flashToast(t('shareCopied')), () => {});
+  copyText(url).then(() => flashToast(t('linkCopiedAt', { t: '\u2066' + fmtTime(sec) + '\u2069' })), () => {});
 }
 
 // =====================
@@ -3186,7 +3186,7 @@ function SearchPage({ player }) {
           return html`<div className=${'sem-card' + (now ? ' now' : '')} key=${key}>
             <div className="sem-lec">${LECTURE_BY_ID[r.lid].title}</div>
             <div className="sem-sub">${t('semStarts', { m: r.minute })} · ${clipDurText(clipListenSecs(r))}</div>
-            <button className="sem-share" onClick=${() => { if (sem) semantic.opened(sem.lg); shareLecture(r.lid, r.sec); }} aria-label=${t('share')} title=${t('share')}><${Icon} name="share" size=${16} /></button>
+            <button className="sem-share" onClick=${() => { if (sem) semantic.opened(sem.lg); copyLectureLink(r.lid, r.sec); }} aria-label=${t('copyLinkAt')} title=${t('copyLinkAt')}><${Icon} name="link" size=${16} /></button>
             <p className="sem-q">«${r.quotes.join(' … ')}»</p>
             <div className="sem-act">
               <button className="sem-play" onClick=${() => openSem(r)}><${Icon} name="play" size=${11} />${t('semPlay')}</button>
@@ -4097,8 +4097,8 @@ function LecturePage({ id, variant, player }) {
               </button>`
             : html`<span className="tool-btn sil-chip loading" aria-label=${t('pleaseWait')}><${Icon} name="cut" size=${15} /><span className="spinner small"></span></span>`)
           : null}
-          ${!fast && html`<button className="tool-btn" onClick=${() => shareLecture(id, time)} aria-label=${t('share')} title=${t('share')}>
-            <${Icon} name="share" size=${17} />
+          ${!fast && html`<button className="tool-btn" onClick=${() => copyLectureLink(id, time)} aria-label=${t('copyLinkAt')} title=${t('copyLinkAt')}>
+            <${Icon} name="link" size=${17} />
           </button>`}
           <${OfflineControl} id=${id} variant=${variant} />
           <button className="tool-btn" disabled=${!next} onClick=${() => next && go(lectureHash(next, variant))} aria-label=${t('nextLecture')}>
