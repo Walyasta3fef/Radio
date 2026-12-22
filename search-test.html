@@ -27,9 +27,8 @@
   form input { flex: 1; min-width: 0; height: 48px; padding: 0 14px; border: 1px solid #35493f; border-radius: 14px; background: #131e1a; color: inherit; font: inherit; font-size: 16px; }
   form input::placeholder { color: #8b9b90; }
   form button { width: 52px; flex: none; display: grid; place-items: center; }
-  #one .q p { margin: 0; line-height: 1.7; font-size: 16px; }
+  #one li { margin: 0 0 8px; } #one li b { color: #a8cc9c; } #one li p { margin: 0; color: #e8efe9; font-size: 15px; } #one li small { display: block; }
   #one .err { color: #f0a58f; }
-  li.gone { color: #f0a58f; } li.new { color: #a8cc9c; font-weight: 800; }
 </style>
 </head>
 <body>
@@ -50,7 +49,7 @@ const REF = [{"q": "انا عايز أتفرج", "ok": [["c02", 44], ["L04", 10]
 const T = {
   running: 'جارٍ الاختبار… {i} من {n}',
   score: 'النتيجة: <b>{hit}</b> من {n}<br>أسئلة ظهر فيها مقطع واحد على الأقل من المقاطع المختارة.<br>المقاطع المختارة التي ظهرت: {found} من {total}',
-  rewritten: 'الجملة بعد التحويل', belief: 'الفكرة التي وراء السؤال', before: 'النتائج قبل التحويل', after: 'النتائج بعد التحويل',
+  toc: 'النتائج من الفهرس', now: 'نتائج البحث الحالي', none: 'لم يجد موضوعًا مناسبًا',
   yes: '✓ موجود', no: '✗ غير موجود', rrOn: 'الترتيب الذكي: يعمل', rrOff: 'الترتيب الذكي: لم يعمل', fail: 'تعذّر الاتصال بخادم البحث',
 };
 const $ = (id) => document.getElementById(id);
@@ -78,25 +77,30 @@ async function run() {
 }
 $('go').addEventListener('click', run);
 
-// تجربة سؤال واحد: البحث الحالي كما يراه الزائر، ثم البحث بالسؤال وجملته الفصحى والقناعة التي وراءه معًا
+// تجربة سؤال واحد: المواضيع التي اختارها النموذج من فهرس الكورس، ثم البحث الحالي كما يراه الزائر
 const ask = async (q, x) => {
   const r = await fetch(API + '?q=' + encodeURIComponent(q) + (x ? '&x=1' : ''), { cache: 'no-store' });
   const j = await r.json();
   if (!r.ok) throw new Error(j.error || r.status);
   return j;
 };
-const overlap = (a, b) => a.l === b.l && a.m <= (b.e || b.m) && b.m <= (a.e || a.m);
-const box = (title, j, other, cls) => `<div class="q"><h2>${title}</h2><p class="${j.rr ? 'rr-on' : 'rr-off'}" style="font-size:13px">${j.rr ? T.rrOn : T.rrOff}</p><ol>`
-  + ((j.r || []).map(r => `<li class="${(other.r || []).some(o => overlap(r, o)) ? '' : cls}">${esc(name(r.l, r.m))}${r.e && r.e > r.m ? '–' + r.e : ''}<br><small>${esc((r.q || []).join(' … ').slice(0, 160))}</small></li>`).join('') || '—') + '</ol></div>';
+// s نتيجة أحد البحثين (نجح أو فشل)، فلا يُخفي تعذّر أحدهما نتائج الآخر
+const box = (title, s, toc) => {
+  if (s.status !== 'fulfilled') return `<div class="q err"><h2>${title}</h2>${T.fail}</div>`;
+  const j = s.value, on = toc ? j.ok : j.rr, why = toc ? j.why : j.rrw;
+  const items = (j.r || []).map(r => `<li><b>${esc(name(r.l, r.m))}${r.e && r.e > r.m ? '–' + r.e : ''}</b>`
+    + (r.p || []).map(p => `<p>${esc(p)}</p>`).join('')
+    + `<small>${esc((r.q || []).join(' … ').slice(0, 160))}</small></li>`).join('');
+  return `<div class="q"><h2>${title}</h2><div class="${on ? 'rr-on' : 'rr-off'}">${on ? T.rrOn : T.rrOff + (why ? `<small dir="ltr">${esc(why)}</small>` : '')}</div>`
+    + (items ? `<ol>${items}</ol>` : on ? T.none : '') + '</div>';
+};
 $('ask').addEventListener('submit', async (e) => {
   e.preventDefault();
   const q = $('text').value.trim();
   if (q.replace(/\s/g, '').length < 2) return;
   $('text').blur(); $('send').disabled = true; $('one').innerHTML = '<div class="q">…</div>';
-  try {
-    const [a, b] = await Promise.all([ask(q, false), ask(q, true)]);
-    $('one').innerHTML = `<div class="q"><h2>${T.rewritten}</h2><p>${esc(b.q2 || '—')}</p></div><div class="q"><h2>${T.belief}</h2>${(b.bl && b.bl.length ? b.bl : ['—']).map(x => `<p>${esc(x)}</p>`).join('')}</div>` + box(T.after, b, a, 'new') + box(T.before, a, b, 'gone');
-  } catch (err) { $('one').innerHTML = `<div class="q err">${T.fail}</div>`; }
+  const [now, toc] = await Promise.allSettled([ask(q, false), ask(q, true)]);
+  $('one').innerHTML = box(T.toc, toc, true) + box(T.now, now, false);
   $('send').disabled = false;
 });
 </script>
