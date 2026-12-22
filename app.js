@@ -255,10 +255,17 @@ function openFromMini(hash, mini) {
 // =====================
 // رابط مشاركة ينتظر صفحة اللقاء لتطبيقه
 const SHARE_OPEN = { id: null, sec: 0 };
+// صفحة يُفتح عليها بدل عنوان لم يعد له صفحة: يُستبدل العنوان في السجل دون خطوة جديدة
+function routeTo(hash, route) {
+  history.replaceState(history.state, '', hash);
+  if (typeof NAV !== 'undefined') NAV.hashes[NAV.cur] = location.hash;
+  return route;
+}
 function parseRoute() {
   const h = location.hash;
   let m = /^#\/radio\/(normal|fast)$/.exec(h);
-  if (m) return { page: 'radio', mode: m[1] };
+  // مع إيقاف الراديو تفتح روابطه القديمة صفحة الكورس
+  if (m) return RADIO_ENABLED ? { page: 'radio', mode: m[1] } : routeTo('#/course', { page: 'course' });
   if (h === '#/course' || h === '#/course/fast') return { page: 'course' };
   if (h === '#/account') return { page: 'account' };
   if (h === '#/report') return { page: 'report' };
@@ -287,6 +294,8 @@ function parseRoute() {
   // النسخة السريعة من لقاءات الكورس أُلغيت: روابطها القديمة تفتح الصفحة العادية
   m = /^#\/fast\/(\w+)$/.exec(h);
   if (m && LECTURE_BY_ID[m[1]]) { history.replaceState(history.state, '', '#/lecture/' + m[1]); if (typeof NAV !== 'undefined') NAV.hashes[NAV.cur] = location.hash; return { page: 'lecture', id: m[1], variant: 'normal' }; }
+  // الصفحة الرئيسية تعرض الراديو، فتُوقف معه: الموقع يفتح على صفحة الكورس
+  if (!RADIO_ENABLED) return routeTo('#/course', { page: 'course' });
   return { page: 'home' };
 }
 // =====================
@@ -1282,6 +1291,10 @@ const ICON_PATHS = {
   scale: html`<g><path d="M12 4v16M7 20h10M5 7h14"></path><path d="M5 7l-3 6a3 3 0 0 0 6 0zM19 7l-3 6a3 3 0 0 0 6 0z"></path></g>`,
   x: html`<path d="M6 6l12 12M18 6L6 18"></path>`,
   link: html`<g><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"></path><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"></path></g>`,
+  // «حذف السكتات» (السريعة): برق، لأن معناه أسرع
+  bolt: html`<path d="M13 2L4.5 13.5H11L10 22l8.5-11.5H12z" fill="currentColor" stroke="none"></path>`,
+  // رجوع 15 ثانية: السهم يدور مع عقارب الساعة، لأن خط التقدّم في الموقع يسير من اليمين إلى اليسار
+  back15: html`<g><g transform="matrix(-1 0 0 1 24 0)"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"></path><path d="M4.5 3.5v3.7h3.7"></path></g><text x="12" y="15.2" font-size="7.2" font-weight="800" text-anchor="middle" fill="currentColor" stroke="none">15</text></g>`,
   cut: html`<g><circle cx="6" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><path d="M20 4L8.12 15.88M14.47 14.48L20 20M8.12 8.12L12 12"></path></g>`,
   crown: html`<path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5z"></path>`,
   leaf: html`<g><path d="M6 18C6 10 11 5.5 19 5c.2 8-4.6 13-12 13z"></path><path d="M6 18c2.6-3.6 5.4-6.2 9-8.4"></path></g>`,
@@ -1419,7 +1432,7 @@ function CodeReminder({ route }) {
   if (Date.now() - last < CODE_REMIND_MS) return null;
   // لا تزاحم نوافذ أخرى: رسالة البداية في الرئيسية، والتهنئة، وصفحتا الحساب والإدارة
   if (route.page === 'account' || route.page === 'staff') return null;
-  if (route.page === 'home' && storage.get(INTRO_NEVER_KEY) !== '1' && storage.get(INTRO_DAY_KEY) !== dayKey()) return null;
+  if (route.page === (RADIO_ENABLED ? 'home' : 'course') && storage.get(INTRO_NEVER_KEY) !== '1' && storage.get(INTRO_DAY_KEY) !== dayKey()) return null;
   if (progress.level() > progress.congratsSeen()) return null;
   const ok = normalizeName(typed) === normalizeName(code);
   const done = () => {
@@ -2561,7 +2574,7 @@ function ContinueCard({ player }) {
   };
   const silBtn = sil.ready && html`<button className=${'sil-mini' + (sil.on ? ' on' : '')} role="switch" aria-checked=${sil.on}
       aria-label=${t('skipSilences')} onClick=${() => (sil.on ? player.setSkipSil(false) : setSilAsk(true))}>
-    <${Icon} name="cut" size=${14} />
+    <${Icon} name="bolt" size=${15} />
   </button>`;
   const silModal = silAsk && html`<${SilAskModal} onStay=${() => setSilAsk(false)} onGo=${silGo} />`;
 
@@ -2621,24 +2634,8 @@ function ContinueCard({ player }) {
   </section>`;
 }
 
-function HomePage({ player, users }) {
-  const now = useClock();   // الساعة هنا فقط، لا في الموقع كله
-  useProgressVersion();
-  const [mode, setModeState] = useState(() => {
-    if (player.mode === 'normal' || player.mode === 'fast') return player.mode;
-    return storage.get(RADIO_MODE_KEY) === 'fast' ? 'fast' : 'normal';
-  });
-  // اختيار السرعة الأخرى أثناء التشغيل ينقل البث إليها فورًا، فيبقى الزر مطابقًا لما يُسمع
-  // اختيار السرعة يغيّر العرض فقط ولا يلمس الصوت؛ التبديل يحدث عند الضغط على التشغيل
-  const pickMode = (m) => { setModeState(m); storage.set(RADIO_MODE_KEY, m); };
-  const radioPlaying = player.isPlaying && MODES.includes(player.mode) ? player.mode : null;
-  const otherPlaying = radioPlaying && radioPlaying !== mode;
-  // إذا تغيّرت السرعة المشغّلة من مكان آخر يتبعها الاختيار
-  useEffect(() => {
-    if (player.isPlaying && MODES.includes(player.mode) && player.mode !== mode) setModeState(player.mode);
-  }, [player.isPlaying, player.mode]);
-  const rv = radioView(player, mode, now);
-
+// «ابدأ من هنا» وتذكير حفظ التقدّم: في الصفحة التي يفتح عليها الموقع (الرئيسية، أو الكورس إن أُوقف الراديو)
+function IntroNotes({ player }) {
   // «ابدأ من هنا»: رسالة للجميع؛ «حسنًا» تخفيها حتى الغد، و«لا تظهر مرة أخرى» نهائيًا
   const [introOff, setIntroOff] = useState(() =>
     storage.get(INTRO_NEVER_KEY) === '1' || storage.get(INTRO_DAY_KEY) === dayKey());
@@ -2658,24 +2655,7 @@ function HomePage({ player, users }) {
   const [nudgeOff, setNudgeOff] = useState(() => Date.now() - parseInt(storage.get(NUDGE_KEY) || '0', 10) < NUDGE_AGAIN_MS);
   const showNudge = !showIntro && !nudgeOff && !account.loggedIn && progress.stats('0000', '9999').total >= NUDGE_AFTER_SEC;
   const closeNudge = () => { storage.set(NUDGE_KEY, String(Date.now())); setNudgeOff(true); };
-
-
-
-
-
-  return html`<div className="page home">
-    <div className="topbar">
-      <${TotalStats} />
-      <div className="top-left">
-        <${NameChip} />
-        <${OnlineBadge} users=${users} />
-      </div>
-    </div>
-
-    <header className="hero">
-      <h1>${t('appName')}</h1>
-    </header>
-
+  return html`<${React.Fragment}>
     ${showIntro && html`<div className="modal-back" role="presentation">
       <div className="modal intro" role="dialog" aria-modal="true" aria-labelledby="intro-title">
         <p className="intro-title" id="intro-title">${t('introTitle')}</p>
@@ -2701,6 +2681,46 @@ function HomePage({ player, users }) {
         <button className="link-btn muted" onClick=${closeNudge}>${t('introGotIt')}</button>
       </div>
     </div>`}
+  <//>`;
+}
+
+function HomePage({ player, users }) {
+  const now = useClock();   // الساعة هنا فقط، لا في الموقع كله
+  useProgressVersion();
+  const [mode, setModeState] = useState(() => {
+    if (player.mode === 'normal' || player.mode === 'fast') return player.mode;
+    return storage.get(RADIO_MODE_KEY) === 'fast' ? 'fast' : 'normal';
+  });
+  // اختيار السرعة الأخرى أثناء التشغيل ينقل البث إليها فورًا، فيبقى الزر مطابقًا لما يُسمع
+  // اختيار السرعة يغيّر العرض فقط ولا يلمس الصوت؛ التبديل يحدث عند الضغط على التشغيل
+  const pickMode = (m) => { setModeState(m); storage.set(RADIO_MODE_KEY, m); };
+  const radioPlaying = player.isPlaying && MODES.includes(player.mode) ? player.mode : null;
+  const otherPlaying = radioPlaying && radioPlaying !== mode;
+  // إذا تغيّرت السرعة المشغّلة من مكان آخر يتبعها الاختيار
+  useEffect(() => {
+    if (player.isPlaying && MODES.includes(player.mode) && player.mode !== mode) setModeState(player.mode);
+  }, [player.isPlaying, player.mode]);
+  const rv = radioView(player, mode, now);
+
+
+
+
+
+
+  return html`<div className="page home">
+    <div className="topbar">
+      <${TotalStats} />
+      <div className="top-left">
+        <${NameChip} />
+        <${OnlineBadge} users=${users} />
+      </div>
+    </div>
+
+    <header className="hero">
+      <h1>${t('appName')}</h1>
+    </header>
+
+    <${IntroNotes} player=${player} />
 
     <${ContinueCard} player=${player} />
 
@@ -2916,7 +2936,7 @@ function flashToast(msg) {
   el.setAttribute('role', 'status');
   el.textContent = msg;
   document.body.appendChild(el);
-  setTimeout(() => el.remove(), 2200);
+  setTimeout(() => el.remove(), 2500);
 }
 function copyText(text) {
   // النسخ القديم عبر مربع نص مخفي، إن لم تتوفر الحافظة الحديثة أو رفضت
@@ -3393,6 +3413,7 @@ function CoursePage({ player, users }) {
         </div>
         <button className="sum-ico" onClick=${() => go('#/report')} aria-label=${t('report')} title=${t('report')}><${Icon} name="chart" size=${17} /></button>
         <${InfoTip} label=${t('infoLabel')} text=${t('courseInfo')}>
+          ${!RADIO_ENABLED && html`<span className="pop-stats"><${TotalStats} /></span>`}
           ${(saved.count > 0 || saved.partial > 0) && html`<span className="dl-pop dl-pop-extra">
             <span>${saved.count > 0 ? t('dlUsage', { n: saved.count, size: fmtSize(saved.bytes) }) : t('dlUsagePartialOnly', { n: saved.partial, size: fmtSize(saved.bytes) })}</span>
             ${saved.count > 0 && saved.partial > 0 && html`<span>${t('dlUsagePartial', { n: saved.partial })}</span>`}
@@ -3400,11 +3421,23 @@ function CoursePage({ player, users }) {
           </span>`}
         <//>
       </div>
-      ${contId && html`<button className="cta" onClick=${continueNow}>
-        <${Icon} name="play" size=${14} />
-        <span>${lap ? t('lapContinue', { lap: lapName(lap.n) }) : progress.hasAny() ? t('continueFrom') : t('startCourse')}</span>
-      </button>`}
+      ${contId && (() => {
+        // اسم اللقاء الذي عليه الدور، وتحته «أكمل من حيث توقفت» والدقائق الباقية منه
+        const dur = LECTURE_BY_ID[contId].normal || 0;
+        const rp = lap && progress.isDone(contId) ? progress.roundPct(contId) : 0;
+        const pos = rp ? Math.round(dur * rp / 100) : Math.min(dur, progress.position(contId) || 0);
+        const left = Math.max(1, Math.round(timeLeft(player, contId, pos, dur) / 60));
+        const label = lap ? t('lapContinue', { lap: lapName(lap.n) }) : progress.hasAny() ? t('continueFrom') : t('startCourse');
+        return html`<button className="cta cta-next" onClick=${continueNow}>
+          <span className="cn-play" aria-hidden="true"><${Icon} name="play" size=${14} /></span>
+          <span className="cn-txt">
+            <b>${LECTURE_BY_ID[contId].title}</b>
+            <small>${pos > 0 ? label + ' · ' + t('minutesLeft', { n: left }) : label}</small>
+          </span>
+        </button>`;
+      })()}
     </div>
+    ${!RADIO_ENABLED && html`<${IntroNotes} player=${player} />`}
 
     ${!online && html`<p className="tab-hint warn">${t('offlineOnlySaved')}</p>`}
 
@@ -4099,9 +4132,9 @@ function LecturePage({ id, variant, player }) {
             ? html`<button className=${'tool-btn sil-chip' + (silOn ? ' on' : '')} role="switch" aria-checked=${silOn}
                 aria-label=${t('skipSilences') + ' · ' + t('skipSilencesSaves', { m: Math.round((lec.normal - silences.total(id)) / 60) })}
                 onClick=${() => { if (silOn) player.setSkipSil(false); else setSilAsk(true); }}>
-                <${Icon} name="cut" size=${15} /><span>${t('minShort', { n: Math.round((lec.normal - silences.total(id)) / 60) })}</span>
+                <${Icon} name="bolt" size=${15} /><span>${t('minShort', { n: Math.round((lec.normal - silences.total(id)) / 60) })}</span>
               </button>`
-            : html`<span className="tool-btn sil-chip loading" aria-label=${t('pleaseWait')}><${Icon} name="cut" size=${15} /><span className="spinner small"></span></span>`)
+            : html`<span className="tool-btn sil-chip loading" aria-label=${t('pleaseWait')}><${Icon} name="bolt" size=${15} /><span className="spinner small"></span></span>`)
           : null}
           ${!fast && html`<button className="tool-btn" onClick=${() => copyLectureLink(id, time)} aria-label=${t('copyLinkAt')} title=${t('copyLinkAt')}>
             <${Icon} name="link" size=${17} />
@@ -4493,7 +4526,7 @@ async function loadArchiveFiles() {
     const v = s.includes(':') ? parseLooseTime(s) : parseFloat(s);
     return v > 0 && isFinite(v) ? Math.round(v) : null;
   };
-  await Promise.all(['normal', 'fast'].map(async mode => {
+  await Promise.all((FAST_MP3_ENABLED ? ['normal', 'fast'] : ['normal']).map(async mode => {
     try {
       const item = /\/download\/([^/]+)\//.exec(ARCHIVE_DIR[mode])[1];
       const res = await fetch('https://archive.org/metadata/' + item + '/files', { credentials: 'omit' });
@@ -4625,8 +4658,9 @@ function LectureAdmin() {
   const save = async (e) => {
     e.preventDefault();
     setMsg(null);
-    const un = lectureSourceUrl('normal', normal), uf = lectureSourceUrl('fast', fast);
-    const sn = joinHMS(normal), sf = joinHMS(fast);
+    // مع إيقاف ملفات النسخة السريعة يُحفظ الملف العادي ومدته في خانتيها، فتبقى بيانات اللقاء صالحة كما يتوقعها باقي الكود
+    const un = lectureSourceUrl('normal', normal), uf = FAST_MP3_ENABLED ? lectureSourceUrl('fast', fast) : un;
+    const sn = joinHMS(normal), sf = FAST_MP3_ENABLED ? joinHMS(fast) : sn;
     if (!id) return setMsg('lecBadNumber');
     if (taken) return setMsg('lecNumberTaken');
     if (!cleanName) return setMsg('lecNoName');
@@ -4634,8 +4668,9 @@ function LectureAdmin() {
     if (!validSeconds(sn) || !validSeconds(sf)) return setMsg('lecBadDuration');
     if (pubUrl && !validHttpsUrl(pubUrl)) return setMsg('pubBadUrl');
     if (pubUrl && !pubDate) return setMsg('pubBadDate');
-    const unchecked = [[normal, un], [fast, uf]].some(([v, u]) => v.measuredFor !== u || typeof v.measured !== 'number');
-    const summary = t('lecConfirm', { title, normal: fmtTime(sn), fast: fmtTime(sf) }) + (unchecked ? '\n\n' + t('lecConfirmUnchecked') : '');
+    const unchecked = (FAST_MP3_ENABLED ? [[normal, un], [fast, uf]] : [[normal, un]]).some(([v, u]) => v.measuredFor !== u || typeof v.measured !== 'number');
+    const summary = (FAST_MP3_ENABLED ? t('lecConfirm', { title, normal: fmtTime(sn), fast: fmtTime(sf) }) : t('lecConfirmNormal', { title, normal: fmtTime(sn) }))
+      + (unchecked ? '\n\n' + t('lecConfirmUnchecked') : '');
     if (!window.confirm(summary)) return;
     setBusy(true);
     const old = editing && added.find(l => l.id === editing);
@@ -4648,7 +4683,7 @@ function LectureAdmin() {
     setTimeout(() => location.reload(), 1500);     // تُعاد الصفحة لتُبنى القوائم وجدول الراديو باللقاء الجديد
   };
   const remove = async (l) => {
-    if (!window.confirm(t('lecDeleteConfirm', { title: l.title }))) return;
+    if (!window.confirm(t(RADIO_ENABLED ? 'lecDeleteConfirm' : 'lecDeleteConfirmNoRadio', { title: l.title }))) return;
     setBusy(true); setMsg(null);
     const r = await staff.removeLecture(l.id);
     setBusy(false);
@@ -4671,7 +4706,7 @@ function LectureAdmin() {
       ${title && html`<p className="hint">${t('lecPreview')} <b>${title}</b></p>`}
       ${taken && html`<p className="form-error">${t('lecNumberTaken')}</p>`}
       <${LectureSource} mode="normal" value=${normal} onChange=${setNormal} files=${freeFiles('normal')} />
-      <${LectureSource} mode="fast" value=${fast} onChange=${setFast} files=${freeFiles('fast')} />
+      ${FAST_MP3_ENABLED && html`<${LectureSource} mode="fast" value=${fast} onChange=${setFast} files=${freeFiles('fast')} />`}
       <fieldset className="lec-src">
         <legend>${t('pubOptional')}</legend>
         <label className="pub-field"><small>${t('pubDate')}</small>
@@ -4688,7 +4723,7 @@ function LectureAdmin() {
     </form>
     ${added.length > 0 && html`<ul className="staff-list">
       ${added.map(l => html`<li key=${l.id}>
-        <span><b>${l.title}</b><br /><span className="hint">${t('lecDurations', { normal: fmtTime(l.normal), fast: fmtTime(l.fast) })}</span></span>
+        <span><b>${l.title}</b><br /><span className="hint">${FAST_MP3_ENABLED ? t('lecDurations', { normal: fmtTime(l.normal), fast: fmtTime(l.fast) }) : fmtTime(l.normal)}</span></span>
         <span className="lec-actions">
           <button className="link-btn" disabled=${busy} onClick=${() => startEdit(l)}>${t('edit')}</button>
           <button className="link-btn muted" disabled=${busy} onClick=${() => remove(l)}>${t('delete')}</button>
@@ -5329,6 +5364,7 @@ function AccountPage({ returnTo }) {
         </div>
         <p className="foot-link"><button className="link-btn muted" onClick=${() => go('#/feedback')}>${t('reportProblem')}</button></p>
       </div>
+      ${!RADIO_ENABLED && html`<footer className="foot"><${InstallButton} /><${FacebookLink} /></footer>`}
     </div>`;
   }
 
@@ -5367,6 +5403,8 @@ function AccountPage({ returnTo }) {
         ${tab === 'login' && html`<p className="hint center-text">${t('loginNote')}</p>`}
       </form>
     </div>
+    ${!RADIO_ENABLED && html`<footer className="foot"><${InstallButton} /><${FacebookLink} /></footer>
+      <p className="foot-link"><button className="link-btn muted" onClick=${() => go('#/feedback')}>${t('reportProblem')}</button></p>`}
   </div>`;
 }
 
@@ -6104,13 +6142,14 @@ function TzAdmin() {
   </div>`;
 }
 
+// مع إيقاف الراديو تُخفى «الرئيسية»، فيبقى في الشريط أربعة أزرار
 const NAV_TABS = [
   { key: 'home', hash: '#/', icon: 'home', label: 'navHome' },
   { key: 'course', hash: '#/course', icon: 'book', label: 'navCourse' },
   { key: 'tz', hash: '#/tz', icon: 'leaf', label: 'navTz' },
   { key: 'general', hash: '#/general', icon: 'chat', label: 'navCommunity' },
   { key: 'account', hash: '#/account', icon: 'user', label: 'navAccount' },
-];
+].filter(tab => RADIO_ENABLED || tab.key !== 'home');
 const NAV_HIDDEN = ['staff', 'search'];
 const tabOf = (route) => (route.page === 'radio' ? 'home'
   : ['course', 'lecture', 'report', 'search'].includes(route.page) ? 'course'
@@ -6212,17 +6251,41 @@ function MiniPlayer({ player, route }) {
   const dur = isLecture ? (LECTURE_BY_ID[id][player.variant === 'fast' ? 'fast' : 'normal'] || 0)
     : (player.live && player.live.track.duration) || 0;
   const pct = dur ? Math.max(0, Math.min(100, (player.currentTime || 0) / dur * 100)) : 0;
+  // اللقاء: عنوانه، وتحته الموضع الحالي والدقائق الباقية (من الكلام وحده إن كان «حذف السكتات» يعمل)
+  const pos = player.currentTime || 0;
+  const normalLec = isLecture && player.variant === 'normal';
+  const left = isLecture ? Math.max(1, Math.round(timeLeft(player, id, pos, dur) / 60)) : 0;
   return html`<div className=${'mini' + (isLecture ? '' : ' mini-radio') + (player.mode === 'fast' ? ' mode-fast' : '') + (fastCourse ? ' variant-fast' : '') + (paused ? ' mini-paused' : '')}>
     <span className="mini-prog" aria-hidden="true"><i style=${{ width: pct + '%' }}></i></span>
+    <button className="mini-x" onClick=${close} aria-label=${t('miniStop')}>×</button>
     <button className="mini-info" onClick=${(e) => openFromMini(target, e.currentTarget.closest('.mini'))}>
-      <b>${fastCourse ? t('courseFast') : t(MODE_LABEL[player.mode])}</b>
-      <span>${LECTURE_BY_ID[id].title}</span>
+      ${isLecture
+        ? html`<b>${LECTURE_BY_ID[id].title}</b><span><bdi dir="ltr">${fmtTime(pos)}</bdi> · ${t('minutesLeft', { n: left })}</span>`
+        : html`<b>${t(MODE_LABEL[player.mode])}</b><span>${LECTURE_BY_ID[id].title}</span>`}
     </button>
+    ${isLecture && html`<button className="m-ico" onClick=${() => { haptic(); player.skip(-SKIP_SECONDS); }} aria-label=${t('back15')}>
+      <${Icon} name="back15" size=${30} />
+    </button>`}
+    ${normalLec && html`<${MiniSil} player=${player} id=${id} />`}
     <button className="mini-btn" onClick=${() => { haptic(); toggle(); }} aria-label=${t(paused ? 'play' : 'pause')}>
       ${busy ? html`<span className="spinner small"></span>` : html`<${PlayIcon} on=${!paused} size=${18} />`}
     </button>
-    <button className="mini-x" onClick=${close} aria-label=${t('miniStop')}>×</button>
   </div>`;
+}
+
+// زر «حذف السكتات» في الشريط: القواعد نفسها في صفحة اللقاء (لا يظهر للأساسيات قبل إكمالها، ولا للقاء بلا ملف سكتات)
+function MiniSil({ player, id }) {
+  const sil = useSil(player, id);
+  const [ask, setAsk] = useState(false);
+  if (!sil.ready) return null;
+  const turnOn = () => { setAsk(false); player.setSkipSil(true); };
+  return html`<${React.Fragment}>
+    <button className=${'m-ico m-sil' + (sil.on ? ' on' : '')} role="switch" aria-checked=${sil.on} aria-label=${t('skipSilences')}
+      onClick=${() => { haptic(); sil.on ? player.setSkipSil(false) : setAsk(true); }}>
+      <${Icon} name="bolt" size=${17} />
+    </button>
+    ${ask && html`<${SilAskModal} onStay=${() => setAsk(false)} onGo=${turnOn} />`}
+  <//>`;
 }
 
 // =====================

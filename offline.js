@@ -420,7 +420,7 @@ const offline = (() => {
     sizesTriedAt = Date.now();
     try {
       const items = {};
-      LECTURES.forEach(l => ['normal', 'fast'].forEach(v => {
+      LECTURES.forEach(l => (FAST_MP3_ENABLED ? ['normal', 'fast'] : ['normal']).forEach(v => {
         const m = /\/download\/([^/]+)\/(.+)$/.exec(mediaUrl(v, l.id));
         if (m) (items[m[1]] = items[m[1]] || []).push({ k: keyOf(v, l.id), name: decodeURIComponent(m[2]) });
       }));

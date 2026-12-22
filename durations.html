@@ -70,8 +70,11 @@ function measure(src) {
   });
 }
 
+// ملفات النسخة السريعة القديمة لم تعد تُستعمل في الموقع (مثل FAST_MP3_ENABLED في data.js)، فتُقاس العادية وحدها
+const MEASURE_FAST = false;
+
 async function measureBoth(id) {
-  const [normal, fast] = await Promise.all([measure(url('normal', id)), measure(url('fast', id))]);
+  const [normal, fast] = await Promise.all([measure(url('normal', id)), MEASURE_FAST ? measure(url('fast', id)) : null]);
   return { id, normal, fast };
 }
 
@@ -109,14 +112,14 @@ $('start').onclick = async () => {
     show(' — البحث عن لقاءات جديدة...');
     const r = await measureBoth(id);
     doneCount++;
-    if (r.normal == null && r.fast == null) { ids.pop(); doneCount--; break; }
+    if (r.normal == null && (!MEASURE_FAST || r.fast == null)) { ids.pop(); doneCount--; break; }
     results.push(r);
     n++;
   }
   show();
 
-  const missing = results.filter(r => r.normal == null || r.fast == null).map(r => r.id);
-  const lines = results.map(r => `${r.id}: normal=${r.normal ?? 'X'} fast=${r.fast ?? 'X'}`);
+  const missing = results.filter(r => r.normal == null || (MEASURE_FAST && r.fast == null)).map(r => r.id);
+  const lines = results.map(r => `${r.id}: normal=${r.normal ?? 'X'}` + (MEASURE_FAST ? ` fast=${r.fast ?? 'X'}` : ''));
   $('out').value = lines.join('\n');
   $('status').innerHTML = missing.length
     ? `<span class="warn">انتهى القياس، لكن تعذّر قياس: ${missing.join('، ')}. أرسل النتيجة كما هي.</span>`
