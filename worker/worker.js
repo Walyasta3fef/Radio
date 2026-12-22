@@ -353,22 +353,27 @@ async function handleSearch(req, env, ctx) {
 // ===== تجربة الترشيح ثم الاختيار (x=1) =====
 // 1) سؤال الزائر كما كتبه يصير متجهًا، ويُقارن بسطور الفهرس المراجَعة وبدقائق كلام الكوتش في الفهرس الحالي.
 // 2) أقرب المواضع من المصدرين تُدمج بالتناوب في قائمة قصيرة، مرتبة بالقرب من السؤال لا بترتيب اللقاءات.
-// 3) النموذج يقرأ هذه القائمة وحدها ويختار منها 0 إلى 5.
+// 3) نموذجان (الصغير والأقوى) يقرآن القائمة نفسها بالتعليمات نفسها، وكل منهما يصنفها: رد مباشر، ثم الفكرة نفسها، والبعيد لا يظهر.
 // متجهات السطور لها مفاتيح مستقلة في KV (تبدأ بـ x1:) فلا تمس الفهرس الذي يستعمله الزوار، ولا تدخل التجربة سجل الأسئلة
 const TRIAL_TOP = 5;           // أقصى عدد من النتائج
-const TRIAL_DAY_MAX = 60;      // حد يومي تقريبي للتجربة (في ذاكرة الخادم)، كي يبقى أغلب الرصيد المجاني لبحث الزوار
+const TRIAL_PICK = 8;          // أقصى عدد من المواضع يذكره النموذج: المتلاصق منها يصير مقطعًا واحدًا
+const TRIAL_DAY_MAX = 27;      // حد يومي للتجربة (بتوقيت UTC): اختبار كامل وبضعة أسئلة مفردة، والباقي من الرصيد المجاني لبحث الزوار
+const STRONG_MODEL = '@cf/openai/gpt-oss-120b';
+const STRONG_MAX = 1500;       // يفكر النموذج الأقوى قبل أن يجيب، وتفكيره محسوب من هذا الحد
 const TRIAL_LIST = 70;         // أقصى عدد من المواضع يقرؤها النموذج
 const TRIAL_POOL = 48;         // أقرب المرشحين من كل مصدر قبل الدمج
-const TRIAL_NEAR = 12;         // الدقائق الأقرب التي تُختار منها أقرب جملة إلى السؤال بالمعنى
-const TRIAL_WORDS = 14;        // أقصى كلمات من كلام الكوتش تحت كل موضع
+const TRIAL_WORDS = 14;        // أقصى كلمات من كلام الكوتش تحت الموضع
+const NEAR_WORDS = 24;         // وأقصاها لكل جملة قريبة من السؤال، من مرشحي البحث الحالي
 const LINES_STEP = 100;        // سطور تُحوَّل إلى متجهات في كل طلب بناء
 const NOT_COACH = { L22: [44, 45] };   // دقائق في التفريغ بصوت غير الكوتش
 const TRIAL_SYS = 'أنت تساعد في البحث داخل لقاءات مدرب يساعد الشباب على التعافي من إدمان الإباحية. '
   + 'سيكتب الزائر بالعامية سؤالًا أو فكرة تدور في ذهنه، وقد تكون ناقصة أو كأنه يكلم نفسه. وأمامك مواضع مرقمة من اللقاءات: في كل موضع سطر يلخص الفكرة أو العذر الذي يرد عليه المدرب، وتحته جملة من كلامه. '
-  + 'افهم ما يقصده الزائر، ثم اختر المواضع التي يناقش فيها المدرب هذه الفكرة نفسها أو يرد عليها، ولو اختلفت الكلمات. وإن ذكر الزائر تعبيرًا أو مثالًا بعينه فالموضع الذي يشرحه المدرب أولى. '
-  + 'ابدأ بالأنسب. لا تختر موضعًا لمجرد تشابه الكلمات، ولا موضعًا عامًا لا يجيب الزائر. '
-  + `لا تكمل العدد: قد يكفي موضع واحد أو اثنان، و${TRIAL_TOP} على الأكثر. وإن لم يناسب أي موضع فأجب بالرقم 0. `
-  + 'أجب بأرقام فقط مفصولة بفواصل، دون أي كلام آخر.';
+  + 'افهم أولًا ما يقصده الزائر: ما الفكرة أو العذر أو الشعور وراء كلامه؟ ثم صنف المواضع بحسب هذا القصد:\n'
+  + 'A: يرد فيه المدرب على فكرة الزائر نفسها، أو يجيب عن سؤاله مباشرة.\n'
+  + 'B: يناقش فيه المدرب الفكرة نفسها بكلمات أخرى أو بمثال آخر.\n'
+  + 'C: موضوع آخر، أو كلام عام لا يفيد الزائر في فكرته، أو تشابه في الكلمات دون المعنى. لا تكتب أرقام هذا الصنف.\n'
+  + `رتب كل صنف من الأنسب إلى الأقل. اذكر كل موضع مناسب، حتى ${TRIAL_PICK} مواضع في الصنفين معًا، ولا تكمل العدد بما لا يناسب. وإن خلا صنف فاكتب بعده 0. `
+  + 'أجب بسطرين فقط دون أي كلام آخر، على هذه الصورة:\nA: أرقام مفصولة بفواصل\nB: أرقام مفصولة بفواصل';
 
 // الشكل المحفوظ: معاملات التكبير (Float32 لكل سطر) ثم المتجهات بدقة 8 بت
 function packLines(sc, vec) {
@@ -440,6 +445,7 @@ function topRows(scores, k) {
 }
 
 // القائمة القصيرة: سطر من الفهرس ثم دقيقة من الكلام بالتناوب، حتى TRIAL_LIST.
+// أقرب POOL دقيقة هي نفسها مرشحو البحث الحالي، فتدخل كلها ومعها أقرب جملها إلى السؤال.
 // الدقيقة التي يغطيها موضع موجود تضيف إليه جملتها ولا تتكرر، والتي لها سطر في الفهرس تدخل بأقرب سطورها إلى السؤال
 async function shortlist(env, qv, lines) {
   const ids = mem.meta.ids;
@@ -447,7 +453,7 @@ async function shortlist(env, qv, lines) {
   const topL = topRows(ls, TRIAL_POOL);
   const topM = topRows(ms, TRIAL_POOL + 8).map(r => ids[r]).filter(([l, m]) => !(NOT_COACH[l] || []).includes(m)).slice(0, TRIAL_POOL);
 
-  // نصوص الدقيقة تُقرأ عند الحاجة فقط: لأقرب الدقائق (لاختيار أقرب جملة)، وللدقيقة التي لا سطر لها
+  // نصوص الدقيقة تُقرأ عند الحاجة فقط: لمرشحي البحث الحالي (لاختيار أقرب جملة)، وللدقيقة التي لا سطر لها
   const said = topM.map(([l, m]) => ({ l, m, p: '', ps: null, best: null }));
   const read = async (x) => {
     if (x.ps) return;
@@ -455,7 +461,7 @@ async function shortlist(env, qv, lines) {
     x.ps = coachPieces(lt.t[x.m] || '').map(cleanQuote).filter(p => wordCount(p) >= 4);
     x.p = lt.p[x.m] || '';
   };
-  const near = said.slice(0, TRIAL_NEAR);
+  const near = said.slice(0, POOL);
   for (const x of near) await read(x);
   const pv = await embed(env, near.flatMap(x => x.ps));
   let at = 0;
@@ -467,7 +473,7 @@ async function shortlist(env, qv, lines) {
   const list = [], has = new Set();
   const addLine = (i) => {
     const [l, s, e, t, em, eq] = TOC[i];
-    const it = { l, s, e, t, em, eq, near: null };
+    const it = { l, s, e, t, em, eq, near: [], now: false };
     has.add(i); list.push(it);
     return it;
   };
@@ -481,46 +487,81 @@ async function shortlist(env, qv, lines) {
       TOC.forEach((y, i) => { if (y[0] === x.l && x.m >= y[1] && x.m <= y[2] && !has.has(i) && (bi < 0 || ls[i] > ls[bi])) bi = i; });
       if (bi < 0) await read(x);
       if (bi >= 0) it = addLine(bi);
-      else if (x.ps.length && !PART_TOPIC_RE.test(x.p) && !isAdminTopic(x.p) && !FILLER_RE.test(x.p)) {
+      else if (x.ps.length && (k < POOL || (!PART_TOPIC_RE.test(x.p) && !isAdminTopic(x.p) && !FILLER_RE.test(x.p)))) {
         // دقيقة لا سطر لها في الفهرس المراجَع: تدخل بموضوعها القديم وكلامها
         const long = x.ps.slice().sort((a, b) => wordCount(b) - wordCount(a))[0];
-        list.push({ l: x.l, s: x.m, e: x.m, t: '', p: x.p, em: x.m, eq: x.best || long, near: null });
+        list.push({ l: x.l, s: x.m, e: x.m, t: '', p: x.p, em: x.m, eq: x.best || long, near: [], now: k < POOL });
         continue;
       }
     }
-    if (it && x.best && !it.near && it.eq !== x.best) it.near = { m: x.m, q: x.best };
+    if (!it) continue;
+    if (k < POOL) it.now = true;
+    if (x.best && it.near.length < PICK && !it.near.some(y => alike(y.q, x.best))) it.near.push({ m: x.m, q: x.best });
   }
   return list;
 }
 
-// يعيد { ids, why, use }: ids مواضع ما اختاره النموذج في القائمة، وuse عدد وحدات النص المقروءة والمكتوبة
-async function pickTrial(env, q, list) {
-  const text = list.map((x, i) => `[${i + 1}] ${x.t || x.p}\nمن كلامه: ${headWords(x.near ? x.near.q : x.eq, TRIAL_WORDS)}`).join('\n');
-  const r = await env.AI.run(RERANK_MODEL, {
-    messages: [
-      { role: 'system', content: TRIAL_SYS },
-      { role: 'user', content: `كلام الزائر: «${q}»\n\nالمواضع:\n${text}\n\nكلام الزائر مرة أخرى: «${q}»\nالأرقام:` },
-    ],
-    max_completion_tokens: 100, temperature: 0, seed: RERANK_SEED,
-    chat_template_kwargs: { enable_thinking: false },
-  });
-  let txt = '', fin = '';
-  if (r && typeof r.response === 'string') txt = r.response;
-  else if (r && r.choices && r.choices[0]) {
-    const c = r.choices[0];
-    txt = (c.message && c.message.content) || c.text || '';
-    fin = c.finish_reason || '';
+// نص الجواب وسبب توقفه وعدد وحدات النص، أيًا كان شكل الرد (response أو choices أو output)
+function replyOf(r) {
+  const u = (r && r.usage) || {}, c = r && r.choices && r.choices[0];
+  let txt = '';
+  if (c) txt = (c.message && c.message.content) || c.text || '';
+  else if (r && typeof r.response === 'string') txt = r.response;
+  else if (r && Array.isArray(r.output)) txt = r.output.filter(x => x.type === 'message').flatMap(x => x.content || []).map(x => x.text || '').join('');
+  else if (r && r.output_text) txt = r.output_text;
+  return {
+    txt: String(txt).replace(/<think>[\s\S]*?(<\/think>|$)/g, '').replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x660)),
+    fin: (c && c.finish_reason) || (r && r.incomplete_details && r.incomplete_details.reason) || '',
+    use: { in: u.prompt_tokens || u.input_tokens || 0, out: u.completion_tokens || u.output_tokens || 0 },
+  };
+}
+const runSmall = (env, messages) => env.AI.run(RERANK_MODEL, {
+  messages, max_completion_tokens: 100, temperature: 0, seed: RERANK_SEED, chat_template_kwargs: { enable_thinking: false },
+});
+// الحرارة تُترك على القيمة المعتادة لهذا النموذج: خفضها قد يجعل تفكيره يدور حتى ينفد الحد
+const runStrong = (env, messages) => env.AI.run(STRONG_MODEL, {
+  messages, max_tokens: STRONG_MAX, reasoning_effort: 'low', seed: RERANK_SEED,
+});
+
+const trialMessages = (q, list) => {
+  const text = list.map((x, i) => `[${i + 1}] ${x.t || x.p}\nمن كلامه: `
+    + (x.near.length ? x.near.map(y => headWords(y.q, NEAR_WORDS)).join(' … ') : headWords(x.eq, TRIAL_WORDS))).join('\n');
+  return [
+    { role: 'system', content: TRIAL_SYS },
+    { role: 'user', content: `كلام الزائر: «${q}»\n\nالمواضع:\n${text}\n\nكلام الزائر مرة أخرى: «${q}»\nالجواب:` },
+  ];
+};
+// يعيد { ok, why, r, use }. تعذّر أحد النموذجين يظهر في مكانه ولا يُضيع جواب الآخر
+async function pickTrial(run, env, messages, list) {
+  let use = { in: 0, out: 0 };
+  try {
+    const raw = await run(env, messages), a = replyOf(raw);
+    use = a.use;
+    const got = { A: [], B: [], C: [], '': [] };
+    let k = '', nums = 0;
+    for (const [x] of a.txt.matchAll(/(?<![A-Za-z])[ABC](?![A-Za-z])|\d+/g)) {
+      if (/[ABC]/.test(x)) { k = x; continue; }
+      const i = Number(x) - 1;
+      nums++;
+      if (i >= 0 && i < list.length && !Object.values(got).some(y => y.includes(i))) got[k].push(i);
+    }
+    const all = ['A', 'B', ''].flatMap(c => got[c].map(i => Object.assign({ k: c }, list[i]))).slice(0, TRIAL_PICK);
+    const cutOff = a.fin && a.fin !== 'stop' ? ' (' + a.fin + ')' : '';
+    if (!nums || (!all.length && !/(?<!\d)0(?!\d)/.test(a.txt))) throw new Error('no numbers' + cutOff + ': ' + (a.txt || JSON.stringify(raw) || '').slice(0, 160));
+    return { ok: true, why: (all.length ? 'ok' : 'none') + cutOff, r: trialClips(all).slice(0, TRIAL_TOP), use };
+  } catch (e) {
+    return { ok: false, why: 'error: ' + String((e && e.message) || e).slice(0, 200), r: [], use };
   }
-  txt = String(txt).replace(/<think>[\s\S]*?(<\/think>|$)/g, '')
-    .replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x660));
-  const u = (r && r.usage) || {};
-  const use = { in: u.prompt_tokens || 0, out: u.completion_tokens || 0 };
-  const nums = (txt.match(/\d+/g) || []).map(Number);
-  const ids = [];
-  nums.forEach(n => { if (n >= 1 && n <= list.length && !ids.includes(n - 1) && ids.length < TRIAL_TOP) ids.push(n - 1); });
-  if (ids.length) return { ids, why: 'ok', use };
-  if (nums.length && nums.every(n => n === 0)) return { ids, why: 'none', use };
-  throw new Error('no numbers' + (fin ? ' (' + fin + ')' : '') + ': ' + txt.slice(0, 80));
+}
+
+// عدد أسئلة التجربة اليوم: في الذاكرة وفي KV معًا، فلا يتجاوز الحد إن تبدّل الخادم
+async function trialCapped(env, day) {
+  const key = 'x1:n:' + day;
+  const n = Math.max(mem.trial.n, Number(await env.INDEX.get(key).catch(() => 0)) || 0);
+  if (n >= TRIAL_DAY_MAX) return true;
+  mem.trial.n = n + 1;
+  await env.INDEX.put(key, String(n + 1), { expirationTtl: 172800 }).catch(() => {});
+  return false;
 }
 
 // جملتان أغلب كلماتهما واحدة: تُعرض إحداهما فقط
@@ -534,13 +575,13 @@ function alike(a, b) {
 function trialClips(items) {
   const out = [];
   for (const x of items) {
-    const qs = [{ m: x.em, q: x.eq }].concat(x.near && !alike(x.near.q, x.eq) ? [x.near] : []);
+    const qs = [{ m: x.em, q: x.eq }].concat(x.near.filter(y => !alike(y.q, x.eq)));
     const c = out.find(y => y.l === x.l && x.s <= y.e + 1 && x.e >= y.s - 1 && Math.max(y.e, x.e) - Math.min(y.s, x.s) + 1 <= CLIP_MAX);
     if (c) { c.s = Math.min(c.s, x.s); c.e = Math.max(c.e, x.e); if (x.t) c.p.push(x.t); c.q.push(...qs); }
-    else out.push({ l: x.l, s: x.s, e: x.e, b: x.em, p: x.t ? [x.t] : [], q: qs });
+    else out.push({ l: x.l, s: x.s, e: x.e, b: x.em, k: x.k, p: x.t ? [x.t] : [], q: qs });
   }
   return out.map(c => ({
-    l: c.l, m: c.s, e: Math.max(c.e, c.s + CLIP_MIN - 1), b: c.b, p: c.p,
+    l: c.l, m: c.s, e: Math.max(c.e, c.s + CLIP_MIN - 1), b: c.b, k: c.k, p: c.p,
     q: [...new Set(c.q.slice(0, PICK).sort((a, b) => a.m - b.m).map(x => x.q))],
   }));
 }
@@ -564,12 +605,13 @@ async function handleTrial(req, env, q, step) {
     const lines = await loadLines(env, k === of);
     if (!lines) return json(req, { r: [], ok: false, why: `lines 0/${of}`, of });
     if (lines.dim !== mem.meta.dim) return json(req, { r: [], ok: false, why: 'error: dim' });
-    if (mem.trial.n >= TRIAL_DAY_MAX) return json(req, { r: [], ok: false, why: 'cap' });
-    mem.trial.n++;
+    if (await trialCapped(env, day)) return json(req, { r: [], ok: false, why: 'cap' });
     const [qv] = await embed(env, [q]);
     const list = await shortlist(env, qv, lines);
-    const pick = await pickTrial(env, q, list);
-    return json(req, { r: trialClips(pick.ids.map(i => list[i])), ok: true, why: pick.why, use: pick.use });
+    const messages = trialMessages(q, list);
+    const [small, strong] = await Promise.all([runSmall, runStrong].map(run => pickTrial(run, env, messages, list)));
+    // القائمة القصيرة نفسها تعود مع الجواب لمعرفة سبب غياب أي موضع (الرقم الأخير: 1 لمرشحي البحث الحالي)
+    return json(req, { ok: true, small, strong, list: list.map(x => [x.l, x.s, x.e, x.now ? 1 : 0]) });
   } catch (e) {
     return json(req, { r: [], ok: false, why: 'error: ' + String((e && e.message) || e).slice(0, 160) });
   }
