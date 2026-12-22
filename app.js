@@ -3341,6 +3341,18 @@ function SearchHitCard({ act, onJump, onClose }) {
   </div>`;
 }
 
+// إغلاق الشريط السفلي بـ×: حالة مشتركة، لأن زر الكورس الأخضر يتبعها أيضًا
+const miniBar = {
+  closed: false,
+  subs: new Set(),
+  set(v) { if (this.closed === v) return; this.closed = v; this.subs.forEach(f => f()); },
+};
+function useMiniClosed() {
+  const [, force] = useState(0);
+  useEffect(() => { const f = () => force(x => x + 1); miniBar.subs.add(f); return () => miniBar.subs.delete(f); }, []);
+  return miniBar.closed;
+}
+
 function CoursePage({ player, users }) {
   useProgressVersion();
   useOfflineVersion();
@@ -3356,12 +3368,17 @@ function CoursePage({ player, users }) {
 
   const [recentOpen, setRecentOpen] = useState(false);
   const [doneOpen, setDoneOpen] = useState(false);
-  // اللقاء الذي عليه الدور محمّل في المشغل: الزر الأخضر نفسه يشغّله ويوقفه، والشريط السفلي يختفي
-  const contLoaded = !!contId && player.mode === 'lecture' && player.variant === 'normal' && player.lectureId === contId;
-  const contPlaying = contLoaded && player.isPlaying;
+  // الزر الأخضر حسب ما في الشريط السفلي (المشغل فيه البرق والرجوع 15، فهو المكان الأفضل للاستماع):
+  // - فيه اللقاء الذي عليه الدور: لا يظهر الزر، ويبقى الشريط
+  // - فيه لقاء آخر: «عُد إلى ترتيب الكورس»، والضغط يشغّل لقاء الترتيب في الشريط دون مغادرة الصفحة
+  // - الشريط فارغ أو مغلق: «أكمل من حيث توقفت» كما كان
+  const miniClosed = useMiniClosed();
+  const barLecture = !miniClosed && player.mode === 'lecture' ? player.lectureId : null;
+  const barHasCont = !!contId && barLecture === contId && player.variant === 'normal';
+  const barOther = !!barLecture && !barHasCont;
   const continueNow = () => {
-    if (contLoaded) return player.toggleLecture(contId);
-    playContinue(player, contId); go('#/lecture/' + contId);
+    playContinue(player, contId);
+    if (!barOther) go('#/lecture/' + contId);
   };
   const removeAll = () => { if (window.confirm(t('dlRemoveAllConfirm'))) offline.removeAll(); };
 
@@ -3440,19 +3457,18 @@ function CoursePage({ player, users }) {
           </span>`}
         <//>
       </div>
-      ${contId && (() => {
+      ${contId && !barHasCont && (() => {
         // اسم اللقاء الذي عليه الدور، وتحته «أكمل من حيث توقفت» والدقائق الباقية منه
         const dur = LECTURE_BY_ID[contId].normal || 0;
         const rp = lap && progress.isDone(contId) ? progress.roundPct(contId) : 0;
         const pos = rp ? Math.round(dur * rp / 100) : Math.min(dur, progress.position(contId) || 0);
         const left = Math.max(1, Math.round(timeLeft(player, contId, pos, dur) / 60));
-        const label = lap ? t('lapContinue', { lap: lapName(lap.n) }) : progress.hasAny() ? t('continueFrom') : t('startCourse');
-        const sub = contPlaying ? t('playingHere') : label;
-        return html`<button className="cta cta-next" onClick=${continueNow} aria-label=${contPlaying ? t('pause') : null}>
-          <span className="cn-play" aria-hidden="true"><${Icon} name=${contPlaying ? 'pause' : 'play'} size=${14} /></span>
+        const label = barOther ? t('backToOrder') : lap ? t('lapContinue', { lap: lapName(lap.n) }) : progress.hasAny() ? t('continueFrom') : t('startCourse');
+        return html`<button className="cta cta-next" onClick=${continueNow}>
+          <span className="cn-play" aria-hidden="true"><${Icon} name="play" size=${14} /></span>
           <span className="cn-txt">
             <b>${listTitle(contId)}</b>
-            <small>${pos > 0 || contLoaded ? sub + ' · ' + t('minutesLeft', { n: left }) : sub}</small>
+            <small>${pos > 0 ? label + ' · ' + t('minutesLeft', { n: left }) : label}</small>
           </span>
         </button>`;
       })()}
@@ -6262,7 +6278,8 @@ function BottomNav({ route }) {
 // المشغّل الصغير: يبقى ظاهرًا عند الإيقاف المؤقت، فيتحول زره إلى تشغيل يكمل من الموضع نفسه.
 // وعند الإيقاف فقط يظهر × لإخفائه حتى التشغيل التالي
 function MiniPlayer({ player, route }) {
-  const [closed, setClosed] = useState(false);
+  const closed = useMiniClosed();
+  const setClosed = (v) => miniBar.set(v);
   useEffect(() => { if (player.isPlaying) setClosed(false); }, [player.isPlaying]);
   const tz = useTzSC();
   // لا يظهر شريطان معًا: إن كان صوت تزكية مفتوحًا يبقى شريطه وحده
@@ -6274,7 +6291,6 @@ function MiniPlayer({ player, route }) {
   // في الرئيسية لا يتكرر ما يظهر في كارتيها: الراديو دائمًا، ولقاء الكورس الذي يعرضه كارت «تابع»
   // (اللقاء الذي عليه الدور في الكورس يظهر في الكارت، فلا يتكرر في الشريط؛ أي لقاء غيره يبقى في الشريط، شغالًا أو موقوفًا)
   if (route.page === 'home' && (!isLecture || (player.variant === 'normal' && player.lectureId === progress.continueId()))) return null;
-  if (route.page === 'course' && isLecture && player.variant === 'normal' && player.lectureId === progress.continueId()) return null;
   const id = isLecture ? player.lectureId : (player.live && player.live.track.id);
   if (!id || !LECTURE_BY_ID[id]) return null;
   const paused = !player.isPlaying;

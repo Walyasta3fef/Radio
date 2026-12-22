@@ -44,6 +44,7 @@ const STRINGS = {
   doneTimesLabel: 'اكتمل {times}',
   roundOf: '{lap} من هذا اللقاء',
   continueFrom: 'أكمل من حيث توقفت',
+  backToOrder: 'عُد إلى ترتيب الكورس',
   startCourse: 'ابدأ الكورس',
   listenTime: 'وقت الاستماع',
   listenDays: 'أيام الاستماع',
