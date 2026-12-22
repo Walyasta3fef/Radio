@@ -14,21 +14,22 @@
   button { width: 100%; height: 48px; border: 0; border-radius: 14px; background: #a8cc9c; color: #10201a; font: inherit; font-weight: 800; font-size: 16px; }
   button:disabled { opacity: .55; }
   #score { margin: 14px 0; padding: 12px 14px; border-radius: 14px; background: #18241f; line-height: 1.8; font-size: 15px; }
-  #score b { font-size: 22px; color: #a8cc9c; }
   .q { margin: 10px 0; padding: 10px 12px; border-radius: 14px; background: #131e1a; border: 1px solid #24342c; }
   .q h2 { font-size: 15px; margin: 0 0 6px; display: flex; justify-content: space-between; gap: 8px; }
-  .yes { color: #a8cc9c; } .no { color: #f0a58f; }
+  .q summary { font-size: 15px; font-weight: 800; cursor: pointer; }
+  details.q .q { background: #18241f; }
   .rr-on, .rr-off { margin: 2px 0 6px; font-size: 13px; } .rr-on { color: #a8cc9c; } .rr-off { color: #f0a58f; }
   .rr-off small { display: block; word-break: break-word; opacity: .85; }
   ol { margin: 0; padding-inline-start: 20px; font-size: 13px; line-height: 1.7; color: #a9b8ad; }
-  li.hit { color: #e8efe9; font-weight: 800; }
   li small { color: #7c8c81; }
   form { display: flex; gap: 8px; margin: 0 0 12px; }
   form input { flex: 1; min-width: 0; height: 48px; padding: 0 14px; border: 1px solid #35493f; border-radius: 14px; background: #131e1a; color: inherit; font: inherit; font-size: 16px; }
   form input::placeholder { color: #8b9b90; }
   form button { width: 52px; flex: none; display: grid; place-items: center; }
-  #one li { margin: 0 0 8px; } #one li b { color: #a8cc9c; } #one li p { margin: 0; color: #e8efe9; font-size: 15px; } #one li small { display: block; }
-  #one .err { color: #f0a58f; }
+  li { margin: 0 0 8px; } li b { color: #a8cc9c; } li p { margin: 0; color: #e8efe9; font-size: 15px; } li small { display: block; }
+  .err { color: #f0a58f; }
+  .copy { margin: 10px 0; background: none; border: 1px solid #a8cc9c; color: #a8cc9c; }
+  .raw { width: 100%; height: 120px; margin: 0 0 10px; border-radius: 14px; font-size: 16px; }
 </style>
 </head>
 <body>
@@ -42,44 +43,31 @@
 <div id="score" hidden></div>
 <div id="list"></div>
 <script>
-// صفحة لصاحب الموقع: تبحث بالأسئلة العشرة وتقارن أول 5 نتائج بالمقاطع المختارة يدويًا لكل سؤال
-// (يُقبل المقطع إن جاء في الدقيقة نفسها أو قبلها أو بعدها بدقيقة)
+// صفحة لصاحب الموقع: السؤال نفسه على النموذج الأقوى والصغير (من القائمة القصيرة نفسها) وعلى البحث الحالي كما يراه الزائر.
+// «ابدأ الاختبار» يمر على الأسئلة الجاهزة واحدًا بعد آخر، ثم تُنسخ النتائج كلها نصًا واحدًا
 const API = 'https://walyastaafef-search.ka-abdullah1133.workers.dev/search';
-const REF = [{"q": "انا عايز أتفرج", "ok": [["c02", 44], ["L04", 10], ["L01", 11], ["c02", 24], ["L14", 59], ["L20", 41]]}, {"q": "أنا بحب أتفرج", "ok": [["L02", 93], ["L03", 21], ["L10", 35]]}, {"q": "عايز أنام", "ok": [["c02", 38], ["c02", 40], ["L04", 17]]}, {"q": "أنا مش متزوج", "ok": [["c04", 20], ["L19", 24], ["c02", 75]]}, {"q": "أنا مريض وعايز حاجة تسليني", "ok": [["L04", 17], ["L04", 18], ["c01", 61]]}, {"q": "دي حاجة ممتعة ليه معملهاش", "ok": [["L03", 21], ["c02", 59], ["c04", 39], ["L13", 36], ["L26", 41]]}, {"q": "كل الناس بتغلط", "ok": [["c03", 51], ["c01", 63], ["c03", 52], ["L32", 10], ["L28", 53], ["L28", 55]]}, {"q": "دة ذنب صغير", "ok": [["c02", 64], ["c03", 38], ["L03", 43], ["L26", 54], ["L28", 55]]}, {"q": "أنا طالما الفكرة جات خلاص لازم اقع", "ok": [["L04", 62], ["L04", 63], ["L07", 54]]}, {"q": "أنا كرهت نفسي", "ok": [["L11", 18], ["c03", 68], ["c03", 59], ["L11", 19], ["c03", 58]]}, {"q": "ليه أنا بتعاقب والناس كلها لأ", "ok": [["c03", 51]]}];
+const QUESTIONS = [
+  'انا عايز أتفرج', 'أنا بحب أتفرج', 'عايز أنام', 'أنا مش متزوج', 'أنا مريض وعايز حاجة تسليني', 'دي حاجة ممتعة ليه معملهاش',
+  'كل الناس بتغلط', 'دة ذنب صغير', 'أنا طالما الفكرة جات خلاص لازم اقع', 'أنا كرهت نفسي', 'ليه أنا بتعاقب والناس كلها لأ',
+  'هاتفرج اتبسط شويا واقفل', 'النهاردة يوم فري', 'اقنعني ليه ما تفرجش الان', 'محبط جدا', 'خايف مراتي تعرف', 'النهاردة عيد ميلادي هكافئ نفسي',
+  'ربنا مش هيقبلني بعد كل ده', 'مفيش حد حاسس بيا وقاعد لوحدي', 'بقالي شهر كويس ومش محتاج اكمل الكورس',
+];
 const T = {
   running: 'جارٍ الاختبار… {i} من {n}',
-  score: 'النتيجة: <b>{hit}</b> من {n}<br>أسئلة ظهر فيها مقطع واحد على الأقل من المقاطع المختارة.<br>المقاطع المختارة التي ظهرت: {found} من {total}',
-  toc: 'النتائج من الفهرس', now: 'نتائج البحث الحالي', none: 'لم يجد موضوعًا مناسبًا',
-  yes: '✓ موجود', no: '✗ غير موجود', rrOn: 'الترتيب الذكي: يعمل', rrOff: 'الترتيب الذكي: لم يعمل', fail: 'تعذّر الاتصال بخادم البحث',
+  strong: 'النموذج الأقوى', small: 'النموذج الصغير', now: 'نتائج البحث الحالي', none: 'لم يجد موضوعًا مناسبًا',
+  rrOn: 'الترتيب الذكي: يعمل', rrOff: 'الترتيب الذكي: لم يعمل', fail: 'تعذّر الاتصال بخادم البحث',
+  copy: 'نسخ النتائج', copied: 'تم نسخ النتائج',
 };
 const $ = (id) => document.getElementById(id);
 const name = (l, m) => (l[0] === 'c' ? 'الأساسي ' + Number(l.slice(1)) : 'لقاء ' + Number(l.slice(1))) + ' · الدقيقة ' + m;
 const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-// النتيجة مقطع من الدقيقة m إلى e: يُحسب المقطع المختار إن وقع داخله (بفارق دقيقة)
-const near = (r, [l, m]) => r.l === l && m >= r.m - 1 && m <= (r.e || r.m) + 1;
-async function run() {
-  $('go').disabled = true; $('list').innerHTML = ''; $('score').hidden = false;
-  let hit = 0, found = 0, total = 0;
-  for (let i = 0; i < REF.length; i++) {
-    $('score').textContent = T.running.replace('{i}', i + 1).replace('{n}', REF.length);
-    const { q, ok } = REF[i];
-    total += ok.length;
-    let rs = [], rr = false, rrw = '';
-    try { const r = await fetch(API + '?q=' + encodeURIComponent(q), { cache: 'no-store' }); const j = await r.json(); rs = j.r || []; rr = !!j.rr; rrw = j.rrw || ''; }
-    catch (e) { $('score').textContent = T.fail; $('go').disabled = false; return; }
-    const got = ok.filter(c => rs.some(r => near(r, c))).length;
-    found += got; if (got) hit++;
-    $('list').insertAdjacentHTML('beforeend', `<div class="q"><h2><span>${i + 1}. ${esc(q)}</span><span class="${got ? 'yes' : 'no'}">${got ? T.yes : T.no}</span></h2><p class="${rr ? 'rr-on' : 'rr-off'}">${rr ? T.rrOn : T.rrOff}${rr || !rrw ? '' : '<br><small dir="ltr">' + esc(rrw) + '</small>'}</p><ol>` +
-      rs.map(r => `<li class="${ok.some(c => near(r, c)) ? 'hit' : ''}">${esc(name(r.l, r.m))}${r.e && r.e > r.m ? '–' + r.e : ''}<br><small>${esc((r.q || []).join(' … ').slice(0, 90))}</small></li>`).join('') + '</ol></div>');
-  }
-  $('score').innerHTML = T.score.replace('{hit}', hit).replace('{n}', REF.length).replace('{found}', found).replace('{total}', total);
-  $('go').disabled = false;
-}
-$('go').addEventListener('click', run);
+const wait = (ms) => new Promise(r => setTimeout(r, ms));
 
-// تجربة سؤال واحد: ما اختاره النموذج من المواضع المرشحة، ثم البحث الحالي كما يراه الزائر
 const ask = async (q, x, b = '') => {
-  const r = await fetch(API + '?q=' + encodeURIComponent(q) + (x ? '&x=1' + (b === '' ? '' : '&b=' + b) : ''), { cache: 'no-store' });
+  const u = API + '?q=' + encodeURIComponent(q) + (x ? '&x=1' + (b === '' ? '' : '&b=' + b) : '');
+  let r;
+  // انقطاع الشبكة لحظةً لا يُضيع السؤال: محاولة ثانية واحدة
+  try { r = await fetch(u, { cache: 'no-store' }); } catch (e) { await wait(1500); r = await fetch(u, { cache: 'no-store' }); }
   const j = await r.json();
   if (!r.ok) throw new Error(j.error || r.status);
   return j;
@@ -100,24 +88,103 @@ const askToc = async (q) => {
   }
   return j;
 };
-// s نتيجة أحد البحثين (نجح أو فشل)، فلا يُخفي تعذّر أحدهما نتائج الآخر
-const box = (title, s, toc) => {
-  if (s.status !== 'fulfilled') return `<div class="q err"><h2>${title}</h2>${T.fail}</div>`;
-  const j = s.value, on = toc ? j.ok : j.rr, why = toc ? j.why : j.rrw;
-  const items = (j.r || []).map(r => `<li><b>${esc(name(r.l, r.m))}${r.e && r.e > r.m ? '–' + r.e : ''}</b>`
+// نتيجة السؤال من الثلاثة بشكل واحد: { on, why, r }، ومعها القائمة القصيرة. تعذّر أحدها لا يُخفي الباقي
+async function compare(q) {
+  const [now, toc] = await Promise.allSettled([ask(q, false), askToc(q)]);
+  const bad = (e) => ({ on: false, fail: true, why: String((e && e.message) || e), r: [] });
+  const one = (k) => {
+    if (toc.status !== 'fulfilled') return bad(toc.reason);
+    const x = toc.value[k] || { why: toc.value.why || '?' };
+    return { on: !!x.ok, why: x.why || '', r: x.r || [], use: x.use };
+  };
+  const n = now.value;
+  return {
+    q, strong: one('strong'), small: one('small'),
+    now: n ? { on: !!n.rr, why: n.rrw || '', r: n.r || [] } : bad(now.reason),
+    list: (toc.value && toc.value.list) || [],
+  };
+}
+const box = (title, x) => {
+  const items = x.r.map(r => `<li><b>${esc(name(r.l, r.m))}${r.e && r.e > r.m ? '–' + r.e : ''}</b>`
     + (r.p || []).map(p => `<p>${esc(p)}</p>`).join('')
     + `<small>${esc((r.q || []).join(' … ').slice(0, 160))}</small></li>`).join('');
-  return `<div class="q"><h2>${title}</h2><div class="${on ? 'rr-on' : 'rr-off'}">${on ? T.rrOn : T.rrOff + (why ? `<small dir="ltr">${esc(why)}</small>` : '')}</div>`
-    + (items ? `<ol>${items}</ol>` : on ? T.none : '') + '</div>';
+  const head = x.on ? T.rrOn : (x.fail ? T.fail : T.rrOff) + (x.why ? `<small dir="ltr">${esc(x.why)}</small>` : '');
+  return `<div class="q"><h2>${title}</h2><div class="${x.on ? 'rr-on' : 'rr-off'}">${head}</div>`
+    + (items ? `<ol>${items}</ol>` : x.on ? T.none : '') + '</div>';
 };
+const boxes = (c) => box(T.strong, c.strong) + box(T.small, c.small) + box(T.now, c.now);
+
+// النص المنسوخ مضغوط: A رد مباشر، B الفكرة نفسها، ونص السطر يُكتب أول مرة فقط في كل سؤال،
+// والقائمة القصيرة بترتيبها، والنجمة لمرشحي البحث الحالي
+function plain(all) {
+  return ['v132'].concat(all.map((c, i) => {
+    const seen = new Set();
+    const row = (tag, x) => {
+      const u = x.use && x.use.in ? ` [${x.use.in}/${x.use.out}]` : '';
+      const st = x.on ? (x.why && x.why !== 'ok' ? ' ' + x.why : '') : ' ERR ' + (x.why || '?');
+      return tag + u + st + x.r.map(r => {
+        const at = `${r.l}:${r.m}-${r.e || r.m}`, said = (r.p && r.p.length ? r.p.join(' + ') : (r.q || []).join(' … '));
+        const t = seen.has(said) ? '' : ' ' + said.slice(0, 60);
+        seen.add(said);
+        return `\n${r.k ? r.k + ' ' : ''}${at}${t}`;
+      }).join('');
+    };
+    return `#${i + 1} ${c.q}\n${row('STRONG', c.strong)}\n${row('SMALL', c.small)}\n${row('NOW', c.now)}\n`
+      + 'LIST ' + c.list.map(([l, s, e, n]) => `${l}:${s}${e > s ? '-' + e : ''}${n ? '*' : ''}`).join(' ');
+  })).join('\n\n');
+}
+// النسخ: الحافظة، ثم الطريقة القديمة، فإن تعذّرتا يظهر النص محددًا لينسخه بنفسه
+async function copyText(text, btn) {
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {}
+  const old = btn.parentNode.querySelector('.raw');
+  if (old) old.remove();
+  if (!ok) {
+    const a = document.createElement('textarea');
+    a.className = 'raw'; a.readOnly = true; a.value = text; a.dir = 'auto';
+    btn.after(a); a.focus(); a.select(); a.setSelectionRange(0, text.length);
+    try { ok = document.execCommand('copy'); } catch (e) {}
+    if (ok) a.remove();
+  }
+  if (ok) { btn.textContent = T.copied; setTimeout(() => { btn.textContent = T.copy; }, 2500); }
+}
+const copyBtn = (all) => {
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'copy'; b.textContent = T.copy;
+  b.addEventListener('click', () => copyText(plain(all), b));
+  return b;
+};
+
+let busy = false;
+const lock = (on) => { busy = on; $('go').disabled = $('send').disabled = on; };
+async function run() {
+  if (busy) return;
+  lock(true); $('list').innerHTML = ''; $('score').hidden = false;
+  // الشاشة تبقى مضاءة أثناء الاختبار إن سمح المتصفح
+  let awake = null;
+  try { awake = await navigator.wakeLock.request('screen'); } catch (e) {}
+  const all = [];
+  $('list').append(copyBtn(all));
+  for (let i = 0; i < QUESTIONS.length; i++) {
+    $('score').textContent = T.running.replace('{i}', i + 1).replace('{n}', QUESTIONS.length);
+    const c = await compare(QUESTIONS[i]);
+    all.push(c);
+    $('list').insertAdjacentHTML('beforeend', `<details class="q"><summary>${i + 1}. ${esc(c.q)}</summary>${boxes(c)}</details>`);
+  }
+  if (awake) awake.release().catch(() => {});
+  $('score').hidden = true; lock(false);
+}
+$('go').addEventListener('click', run);
+
 $('ask').addEventListener('submit', async (e) => {
   e.preventDefault();
   const q = $('text').value.trim();
-  if (q.replace(/\s/g, '').length < 2) return;
-  $('text').blur(); $('send').disabled = true; $('one').innerHTML = '<div class="q">…</div>';
-  const [now, toc] = await Promise.allSettled([ask(q, false), askToc(q)]);
-  $('one').innerHTML = box(T.toc, toc, true) + box(T.now, now, false);
-  $('send').disabled = false;
+  if (busy || q.replace(/\s/g, '').length < 2) return;
+  $('text').blur(); lock(true); $('one').innerHTML = '<div class="q">…</div>';
+  const c = await compare(q);
+  $('one').innerHTML = boxes(c);
+  $('one').append(copyBtn([c]));
+  lock(false);
 });
 </script>
 </body>
