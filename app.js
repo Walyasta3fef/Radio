@@ -1385,12 +1385,14 @@ function BackButton({ to }) {
 }
 
 // الاسم الخاص: يظهر صغيرًا في أعلى كل الصفحات
-function NameChip() {
+// badgeOnly: شارة المستوى وحدها (رأس صفحة الكورس)، فخانة الاسم وحفظ التقدّم في صفحة حسابي
+function NameChip({ badgeOnly } = {}) {
   useAccountVersion();
   useProgressVersion();
   const lv = progress.level();
   const own = html`<button className=${lvlCls(lv) + ' own-badge'}
       onClick=${() => go('#/path')} aria-label=${t('pathTitle')}>${lvlFace(lv, 12)}</button>`;
+  if (badgeOnly) return own;
   if (!account.loggedIn) {
     return html`<${React.Fragment}>${own}<button className="chip name-chip-cta" onClick=${() => go('#/account')}>
       <${Icon} name="user" size=${14} />${t('saveProgressShort')}
@@ -1828,6 +1830,8 @@ function MaxFace() {
 // =====================
 const lapName = (n) => t('lapName', { o: t('ordinals').split('|')[n - 1] || String(n) });
 // «تابع»: اللقاء المكتمل يُكمَل من أول جزء لم يُسمع في جولته الحالية، وغيره من موضع التوقف
+// العنوان الكامل يبقى في صفحة اللقاء
+const listTitle = (id) => LECTURE_BY_ID[id].title.replace(/^الكورس الأساسي لقاء\s*(\d+)\s*[,،]?\s*/, (m, n) => t('coreShort', { n }) + ' ');
 function playContinue(player, id) {
   // من توقف في وسط لقاء يكمل من موضعه؛ ومن أنهاه يبدأ من أول جزء لم يسمعه في سماعه الحالي
   if (progress.isDone(id) && !progress.midListen(id)) {
@@ -3351,10 +3355,24 @@ function CoursePage({ player, users }) {
   const saved = offline.usage();
 
   const [recentOpen, setRecentOpen] = useState(false);
-  const continueNow = () => { playContinue(player, contId); go('#/lecture/' + contId); };
+  const [doneOpen, setDoneOpen] = useState(false);
+  // اللقاء الذي عليه الدور محمّل في المشغل: الزر الأخضر نفسه يشغّله ويوقفه، والشريط السفلي يختفي
+  const contLoaded = !!contId && player.mode === 'lecture' && player.variant === 'normal' && player.lectureId === contId;
+  const contPlaying = contLoaded && player.isPlaying;
+  const continueNow = () => {
+    if (contLoaded) return player.toggleLecture(contId);
+    playContinue(player, contId); go('#/lecture/' + contId);
+  };
   const removeAll = () => { if (window.confirm(t('dlRemoveAllConfirm'))) offline.removeAll(); };
 
-  // صف لقاء في القائمة. الأساسيات (COURSE_HEAD) داخل إطار واحد في أول الكورس
+  // ما اكتمل في الجولة الحالية يجتمع في «اكتملت» مطويًّا في أول القائمة، والباقي تحته بترتيب الكورس.
+  // بعد إكمال الكورس كله تبدأ جولة جديدة، فتخرج اللقاءات كلها ثم يمتلئ «اكتملت» من جديد
+  const doneInLap = (id) => (lap ? progress.rounds(id) >= lap.n : progress.isDone(id));
+  const ordered = COURSE_ORDER.filter(id => LECTURE_BY_ID[id]);
+  const doneIds = ordered.filter(doneInLap);
+  const headLeft = COURSE_HEAD.filter(id => LECTURE_BY_ID[id] && !doneInLap(id));
+  const restLeft = ordered.filter(id => !COURSE_HEAD.includes(id) && !doneInLap(id));
+  // صف لقاء في القائمة. الأساسيات الباقية (COURSE_HEAD) داخل إطار واحد
   const coreDone = COURSE_HEAD.filter(id => progress.isDone(id)).length;
   const lessonRow = (id) => {
     const pct = progress.percent(id);
@@ -3369,7 +3387,7 @@ function CoursePage({ player, users }) {
       <button id=${'lesson-' + id} className=${'lesson' + (playing ? ' lesson-playing' : '') + (done ? ' lesson-done' : '')}
           onClick=${() => go('#/lecture/' + id)}>
         <span className="lesson-body">
-          <span className="lesson-title">${LECTURE_BY_ID[id].title}</span>
+          <span className="lesson-title">${listTitle(id)}</span>
           <span className="lesson-meta">
             ${fmtTime(LECTURE_BY_ID[id].normal)}
             ${done ? (rp > 0 ? html`<span className="meta-round" style=${{ '--lv': LVL_COLORS[Math.min(LVL_MAX, k + 1)] }}> · ${lapName(k + 1)} <${Pct} value=${rp + '%'} /></span>`
@@ -3378,7 +3396,6 @@ function CoursePage({ player, users }) {
             ${playing ? html`<span> · ${t('playingHere')}</span>` : ''}
           </span>
           ${pct > 0 && !done && html`<${HeardBar} id=${id} />`}
-          ${done && rp > 0 && html`<${HeardBar} id=${id} round />`}
         </span>
         ${(done || n > 0 || newBy[id] || notes.has(id) || isSaved || isPartial) && html`<span className="lesson-side">
           ${done && html`<${LectureRing} id=${id} size=${26} />`}
@@ -3395,13 +3412,12 @@ function CoursePage({ player, users }) {
     <div className="topbar">
       <div className="top-icons">
         <${RecentButton} onOpen=${() => setRecentOpen(true)} />
+        <button className="top-cmt" onClick=${() => { searchUi.focus = true; go('#/search'); }} aria-label=${t('searchBtn')}>
+          <${Icon} name="search" size=${18} />
+        </button>
       </div>
-      <div className="top-left">
-        <${NameChip} />
-        <${OnlineBadge} users=${users} />
-      </div>
+      <div className="top-left"><${NameChip} badgeOnly /></div>
     </div>
-    <${SearchBar} />
 
     <div className="panel summary tint-course sum-compact">
       <div className="sum-row">
@@ -3411,9 +3427,12 @@ function CoursePage({ player, users }) {
           <span className="sum-sub">${lap ? t('lapDoneOf', { lap: lapName(lap.n), done: lap.done, count: lap.count })
             : t('doneOf', { done: sum.done, count: sum.count })}</span>
         </div>
-        <button className="sum-ico" onClick=${() => go('#/report')} aria-label=${t('report')} title=${t('report')}><${Icon} name="chart" size=${17} /></button>
         <${InfoTip} label=${t('infoLabel')} text=${t('courseInfo')}>
-          ${!RADIO_ENABLED && html`<span className="pop-stats"><${TotalStats} /></span>`}
+          <span className="pop-extra">
+            ${!RADIO_ENABLED && html`<${TotalStats} />`}
+            <span className="pop-online"><${LiveDot} />${t('onlineNow', { n: Math.max(1, users.length) })}</span>
+            <button className="pop-report" onClick=${() => go('#/report')}><${Icon} name="chart" size=${15} />${t('report')}</button>
+          </span>
           ${(saved.count > 0 || saved.partial > 0) && html`<span className="dl-pop dl-pop-extra">
             <span>${saved.count > 0 ? t('dlUsage', { n: saved.count, size: fmtSize(saved.bytes) }) : t('dlUsagePartialOnly', { n: saved.partial, size: fmtSize(saved.bytes) })}</span>
             ${saved.count > 0 && saved.partial > 0 && html`<span>${t('dlUsagePartial', { n: saved.partial })}</span>`}
@@ -3428,11 +3447,12 @@ function CoursePage({ player, users }) {
         const pos = rp ? Math.round(dur * rp / 100) : Math.min(dur, progress.position(contId) || 0);
         const left = Math.max(1, Math.round(timeLeft(player, contId, pos, dur) / 60));
         const label = lap ? t('lapContinue', { lap: lapName(lap.n) }) : progress.hasAny() ? t('continueFrom') : t('startCourse');
-        return html`<button className="cta cta-next" onClick=${continueNow}>
-          <span className="cn-play" aria-hidden="true"><${Icon} name="play" size=${14} /></span>
+        const sub = contPlaying ? t('playingHere') : label;
+        return html`<button className="cta cta-next" onClick=${continueNow} aria-label=${contPlaying ? t('pause') : null}>
+          <span className="cn-play" aria-hidden="true"><${Icon} name=${contPlaying ? 'pause' : 'play'} size=${14} /></span>
           <span className="cn-txt">
-            <b>${LECTURE_BY_ID[contId].title}</b>
-            <small>${pos > 0 ? label + ' · ' + t('minutesLeft', { n: left }) : label}</small>
+            <b>${listTitle(contId)}</b>
+            <small>${pos > 0 || contLoaded ? sub + ' · ' + t('minutesLeft', { n: left }) : sub}</small>
           </span>
         </button>`;
       })()}
@@ -3444,16 +3464,24 @@ function CoursePage({ player, users }) {
     ${recentOpen && html`<${RecentSheet} player=${player} onClose=${() => setRecentOpen(false)} />`}
 
     <ol className="lessons">
-      <li className=${'core-group' + (coreDone === COURSE_HEAD.length ? ' core-complete' : '')}>
+      ${doneIds.length > 0 && html`<li className=${'done-group' + (doneOpen ? ' open' : '')}>
+        <button className="done-head" onClick=${() => setDoneOpen(!doneOpen)} aria-expanded=${doneOpen}>
+          <span className="core-leaf"><${Icon} name="check" size=${15} /></span>
+          <b>${t('doneGroup', { n: doneIds.length })}</b>
+          <span className="done-chev"><${Icon} name="chevDown" size=${16} /></span>
+        </button>
+        ${doneOpen && html`<ol className="lessons done-list">${doneIds.map(lessonRow)}</ol>`}
+      </li>`}
+      ${headLeft.length > 0 && html`<li className="core-group">
         <div className="core-head">
           <span className="core-leaf"><${Icon} name="leaf" size=${15} /></span>
           <b>${t('coreTitle')}</b>
           <span className="core-count">${t('doneOf', { done: coreDone, count: COURSE_HEAD.length })}</span>
         </div>
         <div className="core-bar" aria-hidden="true"><span style=${{ width: (coreDone / COURSE_HEAD.length * 100) + '%' }}></span></div>
-        <ol className="lessons core-list">${COURSE_HEAD.map(lessonRow)}</ol>
-      </li>
-      ${COURSE_ORDER.filter(id => !COURSE_HEAD.includes(id)).map(lessonRow)}
+        <ol className="lessons core-list">${headLeft.map(lessonRow)}</ol>
+      </li>`}
+      ${restLeft.map(lessonRow)}
     </ol>
   </div>`;
 }
@@ -4321,7 +4349,7 @@ function CommunityPage({ focus }) {
       <span></span>
       <div className="top-left"><${NameChip} /></div>
     </div>
-    <h1 className="acc-title center-text">${t('community')}</h1>
+    <h1 className="acc-title">${t('community')}</h1>
     <${CommunityWeek} />
 
     <div className="composer">
@@ -4830,7 +4858,7 @@ function StaffReport() {
       <div><b>${fullDone}</b><small>${t('staffRepFullDone')}</small></div>
     </div>
 
-    ${srcTotal > 0 && html`<${React.Fragment}>
+    ${!ONE_SOURCE && srcTotal > 0 && html`<${React.Fragment}>
       <h3>${t('staffRepSources')}</h3>
       <div className="src-bar">
         ${SOURCES.map(s => r[s.key] > 0 && html`<span key=${s.key} className=${s.cls} style=${{ width: (r[s.key] / srcTotal * 100) + '%' }}></span>`)}
@@ -5112,6 +5140,7 @@ const SOURCES = [
   { key: 'r', label: 'sourceRadio', cls: 'src-n' },
 ];
 const withRadio = (o) => ({ ...o, r: (o.n || 0) + (o.f || 0) });
+const ONE_SOURCE = !RADIO_ENABLED;
 
 function ReportPage() {
   useProgressVersion();
@@ -5164,18 +5193,21 @@ function ReportPage() {
               ${compare && html`<span className=${'rep-compare' + (compare.up ? ' up' : '')}>${compare.up ? '↑' : '↓'} ${compare.text}</span>`}
             </div>
 
+            ${!ONE_SOURCE && html`<${React.Fragment}>
             <div className="src-bar" aria-hidden="true">
               ${SOURCES.map(s => st[s.key] > 0 && html`<span key=${s.key} className=${s.cls} style=${{ width: (st[s.key] / total * 100) + '%' }}></span>`)}
             </div>
             <ul className="src-legend">
               ${SOURCES.map(s => html`<li key=${s.key}><span className=${'dot ' + s.cls}></span>${t(s.label)}<b>${st[s.key] > 0 ? fmtListen(st[s.key]) : '—'}</b></li>`)}
             </ul>
+            <//>`}
 
             ${bars.length > 0 && html`<div className=${'chart chart-' + period} role="img" aria-label=${t('chartLabel')}>
               ${bars.map((b, i) => html`<div key=${i} className=${'col' + (b.today ? ' col-today' : '')}>
                 <div className="col-bar">
                   <div className="col-stack" style=${{ height: (b.s / maxBar * 100) + '%' }}>
-                    ${SOURCES.map(s => b.src[s.key] > 0 && html`<span key=${s.key} className=${s.cls} style=${{ flexGrow: b.src[s.key] }}></span>`)}
+                    ${ONE_SOURCE ? html`<span className="src-c" style=${{ flexGrow: 1 }}></span>`
+                      : SOURCES.map(s => b.src[s.key] > 0 && html`<span key=${s.key} className=${s.cls} style=${{ flexGrow: b.src[s.key] }}></span>`)}
                   </div>
                 </div>
                 ${(period !== 'month' || i % 5 === 0 || b.today) && html`<small>${b.label}</small>`}
@@ -6041,9 +6073,9 @@ function TzPage({ player, open }) {
   return html`<div className="page tz">
     <header className="tz-head">
       <div className="tz-head-row">
-        <h1 className="tz-h1"><span className="title-icon tz-ico"><${Icon} name="leaf" size=${18} /></span>${t('tzTitle')}</h1>
+        <h1 className="tz-h1"><span className="title-icon tz-ico"><${Icon} name="leaf" size=${15} /></span>${t('tzTitle')}</h1>
         <${InfoTip} label=${t('tzIntroTitle')} text=${t('tzIntro1') + ' ' + t('tzHow')} />
-        <button className="tz-add" onClick=${openSuggest}><${Icon} name="plus" size=${16} />${t('tzSuggest')}</button>
+        <button className="tz-add" onClick=${openSuggest}><${Icon} name="plus" size=${14} />${t('tzSuggest')}</button>
       </div>
       ${items && items.length > 0 && html`<p className="tz-sub">${watched > 0 ? t('tzWatchedOf', { n: watched, total: items.length }) : t('tzCount', { n: items.length })}</p>`}
     </header>
@@ -6146,8 +6178,8 @@ function TzAdmin() {
 const NAV_TABS = [
   { key: 'home', hash: '#/', icon: 'home', label: 'navHome' },
   { key: 'course', hash: '#/course', icon: 'book', label: 'navCourse' },
-  { key: 'tz', hash: '#/tz', icon: 'leaf', label: 'navTz' },
   { key: 'general', hash: '#/general', icon: 'chat', label: 'navCommunity' },
+  { key: 'tz', hash: '#/tz', icon: 'leaf', label: 'navTz' },
   { key: 'account', hash: '#/account', icon: 'user', label: 'navAccount' },
 ].filter(tab => RADIO_ENABLED || tab.key !== 'home');
 const NAV_HIDDEN = ['staff', 'search'];
@@ -6233,6 +6265,7 @@ function MiniPlayer({ player, route }) {
   // في الرئيسية لا يتكرر ما يظهر في كارتيها: الراديو دائمًا، ولقاء الكورس الذي يعرضه كارت «تابع»
   // (اللقاء الذي عليه الدور في الكورس يظهر في الكارت، فلا يتكرر في الشريط؛ أي لقاء غيره يبقى في الشريط، شغالًا أو موقوفًا)
   if (route.page === 'home' && (!isLecture || (player.variant === 'normal' && player.lectureId === progress.continueId()))) return null;
+  if (route.page === 'course' && isLecture && player.variant === 'normal' && player.lectureId === progress.continueId()) return null;
   const id = isLecture ? player.lectureId : (player.live && player.live.track.id);
   if (!id || !LECTURE_BY_ID[id]) return null;
   const paused = !player.isPlaying;
