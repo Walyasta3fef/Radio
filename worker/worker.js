@@ -6,6 +6,7 @@
 //   ADMIN_PASS  كلمة مرور صفحة بناء الفهرس (Secret)
 // الطلبات:
 //   GET  /search?q=...      أقرب 5 دقائق لمعنى النص، ومن كل دقيقة أقرب جملتين
+//   GET  /search?q=...&x=1  تجربة تحويل السؤال إلى جملة فصحى (تطلبها صفحة الاختبار وحدها)
 //   POST /admin/status      ما بُني من اللقاءات
 //   POST /admin/lecture     بناء لقاء واحد
 //   POST /admin/finish      جمع اللقاءات في فهرس واحد
@@ -40,6 +41,7 @@ const CTX_WORDS = 30;        // كلمات من الدقيقة السابقة و
 // سطر المعنى يدل على دقيقة بلا محتوى (انتظار، صمت، كلام تقني...)، فلا تدخل الفهرس إلا إن كان فيها كلام كثير
 const FILLER_RE = /^(?:صمت|كلام تقني|تحية|استراحة|اختبار الصوت|غير واضح|انتظار (?:الحضور|الحاضرين|من |ردود|مشارك|المشارك|الباقين|انتهاء))|\((?:كلام تقني|كلام قليل)\)/;
 const FILLER_MAX = 80;
+const POOL_BOTH = 30;         // المرشحون حين يُبحث بالسؤال الأصلي وبجملته الفصحى معًا
 const POOL = 20;              // المرشحون من البحث بالمتجهات قبل إعادة الترتيب
 const RERANK_MODEL = '@cf/google/gemma-4-26b-a4b-it';
 const RERANK_WORDS = 60;     // حد أقصى لكلمات الجملتين المعروضتين على نموذج الترتيب
@@ -249,19 +251,9 @@ async function lectureTexts(env, lec) {
   return t;
 }
 
-async function handleSearch(req, env, ctx) {
-  const url = new URL(req.url);
-  const q = (url.searchParams.get('q') || '').trim().slice(0, 200);
-  if (q.replace(/\s/g, '').length < 2) return json(req, { error: 'short' }, 400);
-  const ip = req.headers.get('CF-Connecting-IP') || 'x';
-  if (tooMany('s:' + ip, HOUR_LIMIT)) return json(req, { error: 'busy' }, 429);
-
-  const meta = await loadIndex(env);
-  if (!meta) return json(req, { error: 'no-index' }, 503);
-  const [qv] = await embed(env, [q]);
+// أقرب POOL دقيقة بالمتجهات
+function nearestRows(meta, qv) {
   const dim = meta.dim, n = meta.ids.length, vec = mem.vec, sc = meta.sc;
-
-  // أقرب POOL دقيقة بالمتجهات
   const best = [];
   for (let r = 0; r < n; r++) {
     let s = 0;
@@ -274,6 +266,33 @@ async function handleSearch(req, env, ctx) {
       if (best.length > POOL) best.pop();
     }
   }
+  return best;
+}
+// واحدة من كل قائمة بالتناوب دون تكرار، فلا تطغى نتائج الجملة الفصحى على نتائج السؤال الأصلي
+function mergeRows(a, b) {
+  const out = [], seen = new Set();
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    for (const x of [a[i], b[i]]) if (x && !seen.has(x.r) && out.length < POOL_BOTH) { seen.add(x.r); out.push(x); }
+  }
+  return out;
+}
+
+async function handleSearch(req, env, ctx) {
+  const url = new URL(req.url);
+  const q = (url.searchParams.get('q') || '').trim().slice(0, 200);
+  if (q.replace(/\s/g, '').length < 2) return json(req, { error: 'short' }, 400);
+  const ip = req.headers.get('CF-Connecting-IP') || 'x';
+  if (tooMany('s:' + ip, HOUR_LIMIT)) return json(req, { error: 'busy' }, 429);
+
+  const meta = await loadIndex(env);
+  if (!meta) return json(req, { error: 'no-index' }, 503);
+  // التجربة: يُبحث بالسؤال كما كُتب وبجملته الفصحى معًا. إن تعذّر التحويل يبقى البحث بالسؤال وحده
+  const trial = url.searchParams.get('x') === '1';
+  const capped = await rerankCapped(env);
+  let q2 = '';
+  if (trial && !capped) { try { q2 = await rewrite(env, q); } catch (e) { q2 = ''; } }
+  const qvs = await embed(env, q2 ? [q, q2] : [q]);
+  const best = qvs.length > 1 ? mergeRows(nearestRows(meta, qvs[0]), nearestRows(meta, qvs[1])) : nearestRows(meta, qvs[0]);
   const cands = [];
   for (const b of best) {
     const [lec, min] = meta.ids[b.r];
@@ -289,16 +308,16 @@ async function handleSearch(req, env, ctx) {
   cands.forEach(c => { c.from = all.length; c.ps.forEach(p => all.push(p)); });
   const pv = all.length ? await embed(env, all) : [];
   cands.forEach(c => {
-    const scored = c.ps.map((p, i) => ({ i, s: dot(qv, pv[c.from + i]) }));
+    const scored = c.ps.map((p, i) => ({ i, s: Math.max(...qvs.map(v => dot(v, pv[c.from + i]))) }));
     const pick = scored.sort((a, b) => b.s - a.s).slice(0, PICK).map(x => x.i).sort((a, b) => a - b);
     c.q = pick.map(i => c.ps[i]);
   });
 
   // إعادة الترتيب بنموذج لغوي يقرأ السؤال والمرشحين؛ وإن تعذّر (أو نفدت الحصة المجانية) يبقى ترتيب المتجهات
   let order = null, why = 'few';
-  if (await rerankCapped(env)) why = 'cap';
+  if (capped) why = 'cap';
   else {
-    try { const rk = await rerank(env, q, cands); order = rk.order; why = rk.why; }
+    try { const rk = await rerank(env, q, cands, trial ? { q2 } : null); order = rk.order; why = rk.why; }
     catch (e) { order = null; why = 'error: ' + String((e && e.message) || e).slice(0, 160); }
     if (order) mem.rrDay.n++;
   }
@@ -343,6 +362,8 @@ async function handleSearch(req, env, ctx) {
     const c = x.best;
     return { l: x.l, m: x.s, e: x.e, b: c.m, s: Math.round(c.s * 1000) / 1000, q: c.q, t: c.t };
   });
+  // التجربة لا تدخل سجل أسئلة الزوار
+  if (trial) return json(req, { r: results, rr: !!order, rrw: why, q2 });
   const lg = env.LOG ? randomId() : null;
   if (lg) waitLater(ctx, logSearch(env, lg, q, results, !!order));
   return json(req, { r: results, rr: !!order, rrw: why, lg });
@@ -408,20 +429,8 @@ function extendClip(lec, s, e) {
   return [start, end];
 }
 
-// النموذج يرجع أرقام المرشحين الأنسب للسؤال بالترتيب؛ يُكمَّل الباقي بترتيب المتجهات
-// يعيد { order, why }: order ترتيب المرشحين أو null، وwhy سبب قصير يظهر في صفحة الاختبار
-async function rerank(env, q, cands) {
-  if (cands.length <= 1) return { order: null, why: 'few' };
-  const list = cands.map((c, i) => `[${i + 1}] ${c.p ? 'الموضوع: ' + c.p + '\n' : ''}من كلامه: ${headWords((c.q || []).join(' … '), RERANK_WORDS)}`).join('\n\n');
-  const sys = 'أنت تساعد في البحث داخل لقاءات مدرب يساعد الشباب على التعافي من إدمان الإباحية. سيكتب الزائر جملة بالعامية عمّا يشغله، وأمامك مقاطع مرقمة من كلام المدرب. '
-    + 'رتّب المقاطع من الأنسب إلى الأقل. ضع أولًا المقطع الذي يذكر فيه المدرب فكرة الزائر نفسها أو ما يشبهها في المعنى ثم يرد عليها، ثم المقاطع التي تناقش الموضوع نفسه مباشرة. '
-    + 'تجاهل ما هو ختام أو شكر أو ترحيب أو استراحة أو كلام تقني أو قراءة لرسائل الحضور دون رد عليها، وما يذكر الكلمات نفسها دون معناها. '
-    + `أجب بأرقام فقط مفصولة بفواصل، ${TOP} أرقام على الأكثر، دون أي كلام آخر.`;
-  const r = await env.AI.run(RERANK_MODEL, {
-    messages: [{ role: 'system', content: sys }, { role: 'user', content: `جملة الزائر: «${q}»\n\nالمقاطع:\n${list}\n\nالأرقام:` }],
-    max_completion_tokens: 200, temperature: 0, seed: RERANK_SEED,
-    chat_template_kwargs: { enable_thinking: false },
-  });
+// نص رد النموذج اللغوي بشكلي الرد المعروفين، بلا تفكير وبأرقام غربية
+function modelText(r) {
   let txt = '', fin = '';
   if (r && typeof r.response === 'string') txt = r.response;
   else if (r && r.choices && r.choices[0]) {
@@ -431,10 +440,50 @@ async function rerank(env, q, cands) {
   }
   txt = String(txt).replace(/<think>[\s\S]*?(<\/think>|$)/g, '')
     .replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x660));
+  return { txt, fin };
+}
+
+// يكتب ما يقصده الزائر بجملة فصحى واحدة واضحة، دون جواب أو نصيحة
+async function rewrite(env, q) {
+  const sys = 'سيكتب شاب يتعافى من إدمان الإباحية جملة بالعامية المصرية أو غيرها، وقد تكون ناقصة أو كأنه يكلم نفسه. '
+    + 'اكتب الفكرة نفسها بجملة فصحى واحدة قصيرة وواضحة، بصيغة المتكلم. '
+    + 'إن حذف كلمة يدل عليها الكلام فاذكرها: «أتفرج» تعني مشاهدة الإباحية، و«أقع» تعني العودة إليها. '
+    + 'إن كانت الجملة حجة يقنع بها نفسه فأظهر الحجة كما هي. إن كانت الجملة لا تذكر المشاهدة ولا تدل عليها فلا تضفها. '
+    + 'لا تجب ولا تنصح ولا تضف فكرة لم يقلها. اكتب الجملة وحدها دون أي كلام آخر.\n'
+    + 'مثال: «كل ما ازهق بلاقي نفسي رجعت» ← «كلما شعرت بالملل عدت إلى مشاهدة الإباحية».\n'
+    + 'مثال: «مش قادر اركز في المذاكرة» ← «لا أستطيع التركيز في المذاكرة».';
+  const r = await env.AI.run(RERANK_MODEL, {
+    messages: [{ role: 'system', content: sys }, { role: 'user', content: `الجملة: «${q}»` }],
+    max_completion_tokens: 120, temperature: 0, seed: RERANK_SEED,
+    chat_template_kwargs: { enable_thinking: false },
+  });
+  const line = modelText(r).txt.split('\n').map(x => x.trim()).filter(Boolean)[0] || '';
+  return line.replace(/^[«"'\s]+|[»"'\s.]+$/g, '').slice(0, 200);
+}
+
+// النموذج يرجع أرقام المرشحين الأنسب للسؤال بالترتيب؛ يُكمَّل الباقي بترتيب المتجهات
+// يعيد { order, why }: order ترتيب المرشحين أو null، وwhy سبب قصير يظهر في صفحة الاختبار
+// في التجربة (trial): يقرأ السؤال وجملته الفصحى، ويعيد المناسب فقط فقد تقل النتائج عن 5
+async function rerank(env, q, cands, trial) {
+  if (cands.length <= 1) return { order: null, why: 'few' };
+  const list = cands.map((c, i) => `[${i + 1}] ${c.p ? 'الموضوع: ' + c.p + '\n' : ''}من كلامه: ${headWords((c.q || []).join(' … '), RERANK_WORDS)}`).join('\n\n');
+  const sys = 'أنت تساعد في البحث داخل لقاءات مدرب يساعد الشباب على التعافي من إدمان الإباحية. سيكتب الزائر جملة بالعامية عمّا يشغله، وأمامك مقاطع مرقمة من كلام المدرب. '
+    + 'رتّب المقاطع من الأنسب إلى الأقل. ضع أولًا المقطع الذي يذكر فيه المدرب فكرة الزائر نفسها أو ما يشبهها في المعنى ثم يرد عليها، ثم المقاطع التي تناقش الموضوع نفسه مباشرة. '
+    + 'تجاهل ما هو ختام أو شكر أو ترحيب أو استراحة أو كلام تقني أو قراءة لرسائل الحضور دون رد عليها، وما يذكر الكلمات نفسها دون معناها. '
+    + (trial ? 'لا تذكر مقطعًا لا علاقة له بفكرة الزائر، ولو قلّ عدد الأرقام. وإن لم يناسب أي مقطع فأجب بالرقم 0. ' : '')
+    + `أجب بأرقام فقط مفصولة بفواصل، ${TOP} أرقام على الأكثر، دون أي كلام آخر.`;
+  const ask = `جملة الزائر: «${q}»` + (trial && trial.q2 ? `\nمعناها المحتمل بالفصحى: «${trial.q2}» (إن خالفت جملة الزائر فالعبرة بجملة الزائر)` : '');
+  const r = await env.AI.run(RERANK_MODEL, {
+    messages: [{ role: 'system', content: sys }, { role: 'user', content: `${ask}\n\nالمقاطع:\n${list}\n\nالأرقام:` }],
+    max_completion_tokens: 200, temperature: 0, seed: RERANK_SEED,
+    chat_template_kwargs: { enable_thinking: false },
+  });
+  const { txt, fin } = modelText(r);
   const seen = new Set(), order = [];
   (txt.match(/\d+/g) || []).forEach(x => { const i = Number(x) - 1; if (i >= 0 && i < cands.length && !seen.has(i)) { seen.add(i); order.push(i); } });
+  if (trial && !order.length && /^\D*0\D*$/.test(txt)) return { order: [], why: 'none' };
   if (!order.length) return { order: null, why: 'no numbers' + (fin ? ' (' + fin + ')' : '') + ': ' + txt.slice(0, 80) };
-  cands.forEach((_, i) => { if (!seen.has(i)) order.push(i); });
+  if (!trial) cands.forEach((_, i) => { if (!seen.has(i)) order.push(i); });
   return { order, why: 'ok' };
 }
 
