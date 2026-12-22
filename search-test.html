@@ -77,11 +77,27 @@ async function run() {
 }
 $('go').addEventListener('click', run);
 
-// تجربة سؤال واحد: المواضيع التي اختارها النموذج من فهرس الكورس، ثم البحث الحالي كما يراه الزائر
-const ask = async (q, x) => {
-  const r = await fetch(API + '?q=' + encodeURIComponent(q) + (x ? '&x=1' : ''), { cache: 'no-store' });
+// تجربة سؤال واحد: ما اختاره النموذج من المواضع المرشحة، ثم البحث الحالي كما يراه الزائر
+const ask = async (q, x, b = '') => {
+  const r = await fetch(API + '?q=' + encodeURIComponent(q) + (x ? '&x=1' + (b === '' ? '' : '&b=' + b) : ''), { cache: 'no-store' });
   const j = await r.json();
   if (!r.ok) throw new Error(j.error || r.status);
+  return j;
+};
+// أول سؤال بعد نشر فهرس جديد: متجهات سطوره لم تُبنَ بعد، فتطلب الصفحة بناءها جزءًا جزءًا ثم تبحث.
+// tocOf عدد الأجزاء بعد اكتمالها: يخبر الخادم أن يقرأ الأجزاء نفسها
+let tocOf = 0;
+const askToc = async (q) => {
+  const send = (b) => ask(q, true, b);
+  let j = await send(tocOf || '');
+  if (!j.ok && j.of) {
+    for (let k = 0; k < j.of; k++) {
+      const b = await send(k);
+      if (!b.built) return b;
+    }
+    tocOf = j.of;
+    j = await send(tocOf);
+  }
   return j;
 };
 // s نتيجة أحد البحثين (نجح أو فشل)، فلا يُخفي تعذّر أحدهما نتائج الآخر
@@ -99,7 +115,7 @@ $('ask').addEventListener('submit', async (e) => {
   const q = $('text').value.trim();
   if (q.replace(/\s/g, '').length < 2) return;
   $('text').blur(); $('send').disabled = true; $('one').innerHTML = '<div class="q">…</div>';
-  const [now, toc] = await Promise.allSettled([ask(q, false), ask(q, true)]);
+  const [now, toc] = await Promise.allSettled([ask(q, false), askToc(q)]);
   $('one').innerHTML = box(T.toc, toc, true) + box(T.now, now, false);
   $('send').disabled = false;
 });
