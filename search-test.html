@@ -50,7 +50,7 @@ const REF = [{"q": "انا عايز أتفرج", "ok": [["c02", 44], ["L04", 10]
 const T = {
   running: 'جارٍ الاختبار… {i} من {n}',
   score: 'النتيجة: <b>{hit}</b> من {n}<br>أسئلة ظهر فيها مقطع واحد على الأقل من المقاطع المختارة.<br>المقاطع المختارة التي ظهرت: {found} من {total}',
-  rewritten: 'الجملة بعد التحويل', before: 'النتائج قبل التحويل', after: 'النتائج بعد التحويل',
+  rewritten: 'الجملة بعد التحويل', belief: 'الفكرة التي وراء السؤال', before: 'النتائج قبل التحويل', after: 'النتائج بعد التحويل',
   yes: '✓ موجود', no: '✗ غير موجود', rrOn: 'الترتيب الذكي: يعمل', rrOff: 'الترتيب الذكي: لم يعمل', fail: 'تعذّر الاتصال بخادم البحث',
 };
 const $ = (id) => document.getElementById(id);
@@ -78,7 +78,7 @@ async function run() {
 }
 $('go').addEventListener('click', run);
 
-// تجربة سؤال واحد: البحث الحالي كما يراه الزائر، ثم البحث بالسؤال وجملته الفصحى معًا
+// تجربة سؤال واحد: البحث الحالي كما يراه الزائر، ثم البحث بالسؤال وجملته الفصحى والقناعة التي وراءه معًا
 const ask = async (q, x) => {
   const r = await fetch(API + '?q=' + encodeURIComponent(q) + (x ? '&x=1' : ''), { cache: 'no-store' });
   const j = await r.json();
@@ -95,7 +95,7 @@ $('ask').addEventListener('submit', async (e) => {
   $('text').blur(); $('send').disabled = true; $('one').innerHTML = '<div class="q">…</div>';
   try {
     const [a, b] = await Promise.all([ask(q, false), ask(q, true)]);
-    $('one').innerHTML = `<div class="q"><h2>${T.rewritten}</h2><p>${esc(b.q2 || '—')}</p></div>` + box(T.after, b, a, 'new') + box(T.before, a, b, 'gone');
+    $('one').innerHTML = `<div class="q"><h2>${T.rewritten}</h2><p>${esc(b.q2 || '—')}</p></div><div class="q"><h2>${T.belief}</h2>${(b.bl && b.bl.length ? b.bl : ['—']).map(x => `<p>${esc(x)}</p>`).join('')}</div>` + box(T.after, b, a, 'new') + box(T.before, a, b, 'gone');
   } catch (err) { $('one').innerHTML = `<div class="q err">${T.fail}</div>`; }
   $('send').disabled = false;
 });
