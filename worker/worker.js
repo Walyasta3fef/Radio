@@ -41,7 +41,7 @@ const CTX_WORDS = 30;        // كلمات من الدقيقة السابقة و
 // سطر المعنى يدل على دقيقة بلا محتوى (انتظار، صمت، كلام تقني...)، فلا تدخل الفهرس إلا إن كان فيها كلام كثير
 const FILLER_RE = /^(?:صمت|كلام تقني|تحية|استراحة|اختبار الصوت|غير واضح|انتظار (?:الحضور|الحاضرين|من |ردود|مشارك|المشارك|الباقين|انتهاء))|\((?:كلام تقني|كلام قليل)\)/;
 const FILLER_MAX = 80;
-const POOL_BOTH = 30;         // المرشحون حين يُبحث بالسؤال الأصلي وبجملته الفصحى معًا
+const POOL_BOTH = 30;         // المرشحون حين يُبحث بالسؤال الأصلي وبجملته الفصحى وبالقناعة التي وراءه معًا
 const POOL = 20;              // المرشحون من البحث بالمتجهات قبل إعادة الترتيب
 const RERANK_MODEL = '@cf/google/gemma-4-26b-a4b-it';
 const RERANK_WORDS = 60;     // حد أقصى لكلمات الجملتين المعروضتين على نموذج الترتيب
@@ -268,11 +268,11 @@ function nearestRows(meta, qv) {
   }
   return best;
 }
-// واحدة من كل قائمة بالتناوب دون تكرار، فلا تطغى نتائج الجملة الفصحى على نتائج السؤال الأصلي
-function mergeRows(a, b) {
+// واحدة من كل قائمة بالتناوب دون تكرار، فلا تطغى نتائج الجملة الفصحى أو القناعة على نتائج السؤال الأصلي
+function mergeRows(lists) {
   const out = [], seen = new Set();
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    for (const x of [a[i], b[i]]) if (x && !seen.has(x.r) && out.length < POOL_BOTH) { seen.add(x.r); out.push(x); }
+  for (let i = 0; i < POOL; i++) {
+    for (const x of lists.map(l => l[i])) if (x && !seen.has(x.r) && out.length < POOL_BOTH) { seen.add(x.r); out.push(x); }
   }
   return out;
 }
@@ -286,13 +286,13 @@ async function handleSearch(req, env, ctx) {
 
   const meta = await loadIndex(env);
   if (!meta) return json(req, { error: 'no-index' }, 503);
-  // التجربة: يُبحث بالسؤال كما كُتب وبجملته الفصحى معًا. إن تعذّر التحويل يبقى البحث بالسؤال وحده
+  // التجربة: يُبحث بالسؤال كما كُتب وبجملته الفصحى وبالقناعة التي وراءه معًا. إن تعذّر التحويل يبقى البحث بالسؤال وحده
   const trial = url.searchParams.get('x') === '1';
   const capped = await rerankCapped(env);
-  let q2 = '';
-  if (trial && !capped) { try { q2 = await rewrite(env, q); } catch (e) { q2 = ''; } }
-  const qvs = await embed(env, q2 ? [q, q2] : [q]);
-  const best = qvs.length > 1 ? mergeRows(nearestRows(meta, qvs[0]), nearestRows(meta, qvs[1])) : nearestRows(meta, qvs[0]);
+  let q2 = '', beliefs = [];
+  if (trial && !capped) { try { ({ q2, beliefs } = await rewrite(env, q)); } catch (e) { q2 = ''; beliefs = []; } }
+  const qvs = await embed(env, [q, q2, ...beliefs].filter(Boolean));
+  const best = qvs.length > 1 ? mergeRows(qvs.map(v => nearestRows(meta, v))) : nearestRows(meta, qvs[0]);
   const cands = [];
   for (const b of best) {
     const [lec, min] = meta.ids[b.r];
@@ -317,7 +317,7 @@ async function handleSearch(req, env, ctx) {
   let order = null, why = 'few';
   if (capped) why = 'cap';
   else {
-    try { const rk = await rerank(env, q, cands, trial ? { q2 } : null); order = rk.order; why = rk.why; }
+    try { const rk = await rerank(env, q, cands, trial ? { q2, beliefs } : null); order = rk.order; why = rk.why; }
     catch (e) { order = null; why = 'error: ' + String((e && e.message) || e).slice(0, 160); }
     if (order) mem.rrDay.n++;
   }
@@ -363,7 +363,7 @@ async function handleSearch(req, env, ctx) {
     return { l: x.l, m: x.s, e: x.e, b: c.m, s: Math.round(c.s * 1000) / 1000, q: c.q, t: c.t };
   });
   // التجربة لا تدخل سجل أسئلة الزوار
-  if (trial) return json(req, { r: results, rr: !!order, rrw: why, q2 });
+  if (trial) return json(req, { r: results, rr: !!order, rrw: why, q2, bl: beliefs });
   const lg = env.LOG ? randomId() : null;
   if (lg) waitLater(ctx, logSearch(env, lg, q, results, !!order));
   return json(req, { r: results, rr: !!order, rrw: why, lg });
@@ -443,22 +443,51 @@ function modelText(r) {
   return { txt, fin };
 }
 
-// يكتب ما يقصده الزائر بجملة فصحى واحدة واضحة، دون جواب أو نصيحة
+// قناعات تتكرر في كلام المشاركين ويرد عليها الكوتش، من خريطة تفكيره المستخرجة من اللقاءات.
+// s: الجملة التي يُبحث بها، eg: أمثلة بالعامية تساعد النموذج على الاختيار. النموذج يختار رقمًا ولا يؤلف قناعة
+const BELIEFS = [
+  { s: 'سأشاهد هذه المرة فقط، ومرة واحدة لن تضر ولن يحدث شيء', eg: 'ما جاتش من مرة، شوية وخلاص، دي آخر مرة' },
+  { s: 'سأشاهد الآن ثم أتوب وأستغفر بعدها', eg: 'هتفرج وأبقى أتوب، ربنا غفور' },
+  { s: 'المشاهدة أكبر متعة ولا شيء آخر يسعدني مثلها', eg: 'أتبسط، دي أكتر حاجة ممتعة، فرصة ما تتعوضش' },
+  { s: 'إن لم أشاهد فسأبقى متضايقًا ولن أنام ولن أستطيع التركيز', eg: 'مش هعرف أنام غير كده، أتفرج عشان أهدى' },
+  { s: 'سأقع في النهاية على أي حال، فلا فائدة من المقاومة', eg: 'كده كده هقع، الفكرة جات خلاص' },
+  { s: 'كل الناس تخطئ، فوقوعي أمر عادي', eg: 'كل الناس بتغلط، كلهم بيتفرجوا' },
+  { s: 'هذا ذنب صغير، وهو أهون من الزنا', eg: 'دي من الصغائر، أحسن ما أزني' },
+  { s: 'الأمر خارج عن إرادتي، والفكرة أو الإدمان يجبرني', eg: 'غصب عني، مخي بيخليني' },
+  { s: 'ما دمت وقعت فقد ضاع اليوم كله، فلأكمل', eg: 'اليوم باظ، باظت باظت' },
+  { s: 'أنا سيئ ولا أستحق، وأكره نفسي بسبب وقوعي', eg: 'أنا حقير، كرهت نفسي' },
+  { s: 'ما زلت أقع، إذن أنا لا أتقدم ولن أتعافى', eg: 'مفيش فايدة، لسه بقع' },
+  { s: 'تعافيت ولن أعود أبدًا، فلا أحتاج إلى الحذر', eg: 'خلاص خفيت، مش هشوف تاني' },
+  { s: 'أنا أسير في طريق التعافي، فلا بأس أن أقع هذه المرة', eg: 'ما أنا كده كده بتعافى، بقالي كتير ثابت' },
+  { s: 'الشهوة احتياج لا بد من إشباعه', eg: 'احتياج طبيعي، لازم أفضّيها' },
+  { s: 'أنا محروم من حقي الطبيعي، فأنا مظلوم', eg: 'مش قادر أتجوز، ده حقي' },
+  { s: 'الله غاضب علي ولن يغفر لي، وكل ذنب تنزل بعده مصيبة', eg: 'ربنا بيعاقبني، ليه أنا بالذات' },
+  { s: 'لن أتعافى إلا بعد أن أتزوج أو تتغير ظروفي', eg: 'لما أتجوز هبطل، لما أشتغل هبطل' },
+];
+const BELIEF_MAX = 2;        // أقصى عدد من القناعات لكل سؤال
+
+// يكتب ما يقصده الزائر بجملة فصحى واحدة واضحة، دون جواب أو نصيحة، ويختار من القائمة القناعة التي وراء السؤال إن وُجدت
 async function rewrite(env, q) {
   const sys = 'سيكتب شاب يتعافى من إدمان الإباحية جملة بالعامية المصرية أو غيرها، وقد تكون ناقصة أو كأنه يكلم نفسه. '
     + 'اكتب الفكرة نفسها بجملة فصحى واحدة قصيرة وواضحة، بصيغة المتكلم. '
     + 'إن حذف كلمة يدل عليها الكلام فاذكرها: «أتفرج» تعني مشاهدة الإباحية، و«أقع» تعني العودة إليها. '
     + 'إن كانت الجملة حجة يقنع بها نفسه فأظهر الحجة كما هي. إن كانت الجملة لا تذكر المشاهدة ولا تدل عليها فلا تضفها. '
-    + 'لا تجب ولا تنصح ولا تضف فكرة لم يقلها. اكتب الجملة وحدها دون أي كلام آخر.\n'
-    + 'مثال: «كل ما ازهق بلاقي نفسي رجعت» ← «كلما شعرت بالملل عدت إلى مشاهدة الإباحية».\n'
-    + 'مثال: «مش قادر اركز في المذاكرة» ← «لا أستطيع التركيز في المذاكرة».';
+    + 'لا تجب ولا تنصح ولا تضف فكرة لم يقلها.\n'
+    + `ثم اختر من القائمة الآتية رقم القناعة التي تقف وراء الجملة، أو رقمين إن كان في الجملة فكرتان، الأوضح أولًا. لا تختر إلا ما تدل عليه الجملة، وإن لم يناسب شيء فاكتب 0.\n`
+    + BELIEFS.map((b, i) => `${i + 1}. ${b.s} (مثل: ${b.eg})`).join('\n') + '\n'
+    + 'أجب بسطرين فقط دون أي كلام آخر:\nالجملة: ...\nالأرقام: ...\n'
+    + 'مثال: «مش قادر اركز في المذاكرة»\nالجملة: لا أستطيع التركيز في المذاكرة\nالأرقام: 0';
   const r = await env.AI.run(RERANK_MODEL, {
     messages: [{ role: 'system', content: sys }, { role: 'user', content: `الجملة: «${q}»` }],
-    max_completion_tokens: 120, temperature: 0, seed: RERANK_SEED,
+    max_completion_tokens: 160, temperature: 0, seed: RERANK_SEED,
     chat_template_kwargs: { enable_thinking: false },
   });
-  const line = modelText(r).txt.split('\n').map(x => x.trim()).filter(Boolean)[0] || '';
-  return line.replace(/^[«"'\s]+|[»"'\s.]+$/g, '').slice(0, 200);
+  const lines = modelText(r).txt.split('\n').map(x => x.replace(/\*/g, '').trim()).filter(Boolean);
+  const numLine = lines.find(x => /^الأرقام|^الارقام|^[\d\s،,]+$/.test(x)) || '';
+  const line = lines.find(x => x !== numLine) || '';
+  const beliefs = [];
+  (numLine.match(/\d+/g) || []).forEach(x => { const b = BELIEFS[Number(x) - 1]; if (b && !beliefs.includes(b.s) && beliefs.length < BELIEF_MAX) beliefs.push(b.s); });
+  return { q2: line.replace(/^الجملة\s*[:：]\s*/, '').replace(/^[«"'\s]+|[»"'\s.]+$/g, '').slice(0, 200), beliefs };
 }
 
 // النموذج يرجع أرقام المرشحين الأنسب للسؤال بالترتيب؛ يُكمَّل الباقي بترتيب المتجهات
@@ -470,9 +499,10 @@ async function rerank(env, q, cands, trial) {
   const sys = 'أنت تساعد في البحث داخل لقاءات مدرب يساعد الشباب على التعافي من إدمان الإباحية. سيكتب الزائر جملة بالعامية عمّا يشغله، وأمامك مقاطع مرقمة من كلام المدرب. '
     + 'رتّب المقاطع من الأنسب إلى الأقل. ضع أولًا المقطع الذي يذكر فيه المدرب فكرة الزائر نفسها أو ما يشبهها في المعنى ثم يرد عليها، ثم المقاطع التي تناقش الموضوع نفسه مباشرة. '
     + 'تجاهل ما هو ختام أو شكر أو ترحيب أو استراحة أو كلام تقني أو قراءة لرسائل الحضور دون رد عليها، وما يذكر الكلمات نفسها دون معناها. '
-    + (trial ? 'لا تذكر مقطعًا لا علاقة له بفكرة الزائر، ولو قلّ عدد الأرقام. وإن لم يناسب أي مقطع فأجب بالرقم 0. ' : '')
+    + (trial ? 'لا تذكر مقطعًا لا علاقة له بفكرة الزائر، ولو قلّ عدد الأرقام. قدّم المقطع الذي يرد فيه المدرب على القناعة التي وراء الجملة، ولا تختر مقطعين يكرران الفكرة نفسها إن وُجد غيرهما مناسبًا. وإن لم يناسب أي مقطع فأجب بالرقم 0. ' : '')
     + `أجب بأرقام فقط مفصولة بفواصل، ${TOP} أرقام على الأكثر، دون أي كلام آخر.`;
-  const ask = `جملة الزائر: «${q}»` + (trial && trial.q2 ? `\nمعناها المحتمل بالفصحى: «${trial.q2}» (إن خالفت جملة الزائر فالعبرة بجملة الزائر)` : '');
+  const ask = `جملة الزائر: «${q}»` + (trial && trial.q2 ? `\nمعناها المحتمل بالفصحى: «${trial.q2}» (إن خالفت جملة الزائر فالعبرة بجملة الزائر)` : '')
+    + (trial && trial.beliefs.length ? `\nالقناعة المحتملة وراءها: ${trial.beliefs.map(b => `«${b}»`).join(' و')}` : '');
   const r = await env.AI.run(RERANK_MODEL, {
     messages: [{ role: 'system', content: sys }, { role: 'user', content: `${ask}\n\nالمقاطع:\n${list}\n\nالأرقام:` }],
     max_completion_tokens: 200, temperature: 0, seed: RERANK_SEED,
