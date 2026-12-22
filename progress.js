@@ -464,16 +464,14 @@ const progress = (() => {
     return p > 0 && p < l.normal - 60;
   }
 
-  // «تابع من حيث توقفت» يتبع ترتيب الكورس دائمًا: أول لقاء لم يكتمل بالترتيب (الأساسيات ثم الباقي)،
-  // واللقاء المكتمل خارج الترتيب (من البحث مثلًا) يُتخطّى عند الوصول إليه.
-  // آخر لقاء فتحه ووصل فيه إلى 95% دون أن يبلغ آخره يُعدّ غير مكتمل هنا، فيُكمل آخره إن جاء دوره.
-  // وبعد إكمال الكورس: آخر لقاء فتحه ولم يكمله في الجولة الحالية، وإلا أول لقاء بالترتيب لم يكمله فيها
+  // «تابع من حيث توقفت» يتبع ترتيب الكورس وحده في كل جولة، ولا يتأثر بآخر لقاء فُتح (ذلك للمشغّل):
+  // في الجولة الأولى أول لقاء لم يكتمل بالترتيب، واللقاء المكتمل خارج الترتيب يُتخطّى،
+  // وبعد إكمال الكورس أول لقاء بالترتيب لم يكتمل في الجولة الحالية
   function continueId() {
-    const first = COURSE_ORDER.find(id => !isDone(id) || (id === state.last && midListen(id)));
+    const first = COURSE_ORDER.find(id => !isDone(id));
     if (first) return first;
     const L = lap();
     if (!L) return null;
-    if (state.last && LECTURE_BY_ID[state.last] && rounds(state.last) < L.n) return state.last;
     return COURSE_ORDER.find(id => rounds(id) < L.n) || null;
   }
 
