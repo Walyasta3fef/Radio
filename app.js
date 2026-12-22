@@ -3371,9 +3371,9 @@ function CoursePage({ player, users }) {
   const ordered = COURSE_ORDER.filter(id => LECTURE_BY_ID[id]);
   const doneIds = ordered.filter(doneInLap);
   const headLeft = COURSE_HEAD.filter(id => LECTURE_BY_ID[id] && !doneInLap(id));
+  const headDone = COURSE_HEAD.filter(id => LECTURE_BY_ID[id] && doneInLap(id));
   const restLeft = ordered.filter(id => !COURSE_HEAD.includes(id) && !doneInLap(id));
-  // صف لقاء في القائمة. الأساسيات الباقية (COURSE_HEAD) داخل إطار واحد
-  const coreDone = COURSE_HEAD.filter(id => progress.isDone(id)).length;
+  // صف لقاء في القائمة. الأساسيات (COURSE_HEAD) داخل إطار أخضر، وعدّادها للجولة الحالية
   const lessonRow = (id) => {
     const pct = progress.percent(id);
     const done = progress.isDone(id);
@@ -3470,15 +3470,26 @@ function CoursePage({ player, users }) {
           <b>${t('doneGroup', { n: doneIds.length })}</b>
           <span className="done-chev"><${Icon} name="chevDown" size=${16} /></span>
         </button>
-        ${doneOpen && html`<ol className="lessons done-list">${doneIds.map(lessonRow)}</ol>`}
+        ${doneOpen && html`<ol className="lessons done-list">
+          ${headDone.length > 0 && html`<li className=${'core-group' + (headDone.length === COURSE_HEAD.length ? ' core-complete' : '')}>
+            <div className="core-head">
+              <span className="core-leaf"><${Icon} name="leaf" size=${15} /></span>
+              <b>${t('coreTitle')}</b>
+              <span className="core-count">${t('doneOf', { done: headDone.length, count: COURSE_HEAD.length })}</span>
+            </div>
+            <div className="core-bar" aria-hidden="true"><span style=${{ width: (headDone.length / COURSE_HEAD.length * 100) + '%' }}></span></div>
+            <ol className="lessons core-list">${headDone.map(lessonRow)}</ol>
+          </li>`}
+          ${doneIds.filter(id => !COURSE_HEAD.includes(id)).map(lessonRow)}
+        </ol>`}
       </li>`}
       ${headLeft.length > 0 && html`<li className="core-group">
         <div className="core-head">
           <span className="core-leaf"><${Icon} name="leaf" size=${15} /></span>
           <b>${t('coreTitle')}</b>
-          <span className="core-count">${t('doneOf', { done: coreDone, count: COURSE_HEAD.length })}</span>
+          <span className="core-count">${t('doneOf', { done: headDone.length, count: COURSE_HEAD.length })}</span>
         </div>
-        <div className="core-bar" aria-hidden="true"><span style=${{ width: (coreDone / COURSE_HEAD.length * 100) + '%' }}></span></div>
+        <div className="core-bar" aria-hidden="true"><span style=${{ width: (headDone.length / COURSE_HEAD.length * 100) + '%' }}></span></div>
         <ol className="lessons core-list">${headLeft.map(lessonRow)}</ol>
       </li>`}
       ${restLeft.map(lessonRow)}
@@ -4118,7 +4129,7 @@ function LecturePage({ id, variant, player }) {
   return html`<div className=${'page lecture' + (fast ? ' variant-fast' : '')}>
     <div className="topbar">
       <${BackButton} to=${NAV.hashes[NAV.cur - 1] === '#/search' ? '#/search' : '#/course'} />
-      <div className="top-left"><${NameChip} /></div>
+      <div className="top-left"><${NameChip} badgeOnly /></div>
     </div>
 
     <div className="panel-wrap">
@@ -4346,11 +4357,9 @@ function CommunityPage({ focus }) {
 
   return html`<div className="page community">
     <div className="topbar">
-      <span></span>
-      <div className="top-left"><${NameChip} /></div>
+      <h1 className="acc-title top-title">${t('community')}</h1>
+      <div className="top-left"><${NameChip} badgeOnly /></div>
     </div>
-    <h1 className="acc-title">${t('community')}</h1>
-    <${CommunityWeek} />
 
     <div className="composer">
       ${!canWrite
@@ -5171,7 +5180,7 @@ function ReportPage() {
   return html`<div className="page report">
     <div className="topbar">
       <${BackButton} to="#/course" />
-      <div className="top-left"><${NameChip} /></div>
+      <div className="top-left"><${NameChip} badgeOnly /></div>
     </div>
 
     <div className="panel tint-course">
@@ -5330,7 +5339,7 @@ function AccountPage({ returnTo }) {
     const res = tab === 'new' ? await account.create(value) : await account.login(value);
     setBusy(false);
     if (res.error) setError(res.error);
-    else { setValue(''); setSuccess(tab === 'new' ? 'savedAs' : 'restoredAs'); }
+    else { storage.set(CODE_REMIND_KEY, String(Date.now())); setValue(''); setSuccess(tab === 'new' ? 'savedAs' : 'restoredAs'); }
   };
 
   const warn = html`<p className="name-warn">${t('nameWarning')}</p>`;
