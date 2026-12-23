@@ -6,7 +6,7 @@
 //   ADMIN_PASS  كلمة مرور صفحة بناء الفهرس (Secret)
 // الطلبات:
 //   GET  /search?q=...      أقرب 5 دقائق لمعنى النص، ومن كل دقيقة أقرب جملتين
-//   GET  /search?q=...&x=1  تجربة الترشيح من الفهرس وكلام الكوتش ثم الاختيار (تطلبها صفحة الاختبار وحدها)
+//   GET  /search?q=...&x=1  البحث الجديد نفسه من صفحة الاختبار، دون سجل
 //   POST /admin/status      ما بُني من اللقاءات
 //   POST /admin/lecture     بناء لقاء واحد
 //   POST /admin/finish      جمع اللقاءات في فهرس واحد
@@ -31,6 +31,12 @@ const CLIP_BACK = 1;         // يبدأ المقطع من أقوى نتيجة �
 const CLIP_BREAK_Q = 0.35;   // في كل لقاء: أضعف 35% من الصلات بين الدقائق المتتالية تُعدّ تغيّرًا محتملًا في الموضوع
 const RERANK_DAY_MAX = 300;  // الترتيب الذكي يستهلك أغلب الرصيد المجاني: يتوقف بعد هذا العدد في اليوم (بتوقيت UTC)،
                              // فيبقى الرصيد لموديل المعنى ويستمر البحث بالمعنى بالترتيب العادي
+// ===== مفتاح البحث الجديد للزوار: false البحث الحالي، true البحث الجديد =====
+const NEW_SEARCH = false;
+const NEW_DAY_MAX = 150;     // أسئلة الزوار في البحث الجديد كل يوم (بتوقيت UTC)، وما بعدها بالبحث الحالي
+const TEST_DAY_MAX = 100;    // أسئلة صفحة الاختبار كل يوم، ولها عدّاد مستقل
+const NEW_TIMEOUT = 8000;    // مهلة النموذج في البحث الجديد، ثم يعمل البحث الحالي قبل أن تنتهي مهلة الموقع
+const RERANK_CAP = NEW_SEARCH ? 250 : RERANK_DAY_MAX;  // سؤال البحث الجديد يستهلك ضعف الحالي، فيقل العدد الكلي ليكفي الرصيد المجاني
 const LOG_DAYS = 90;         // سجل أسئلة البحث: يُمسح ما مضى عليه أكثر من 90 يومًا
 const LOG_LIST_MAX = 500;    // أقصى عدد يُعرض في صفحة المديرين
 const FB_PROJECT = 'walyast3fef';
@@ -259,7 +265,21 @@ async function handleSearch(req, env, ctx) {
 
   const meta = await loadIndex(env);
   if (!meta) return json(req, { error: 'no-index' }, 503);
-  if (url.searchParams.get('x') === '1') return handleTrial(req, env, q, url.searchParams.get('b'));
+  // البحث الجديد: للزوار إن كان المفتاح NEW_SEARCH مفتوحًا، ولصفحة الاختبار (x=1) دائمًا.
+  // إن تعذّر أو لم يجد شيئًا أو بلغ حد اليوم، يكمل البحث الحالي بعده كالمعتاد
+  const test = url.searchParams.get('x') === '1';
+  if (test && url.searchParams.has('b')) return handleBuild(req, env, url.searchParams.get('b'));
+  let nw = '';
+  if (test || NEW_SEARCH) {
+    const a = await newSearch(env, q, test);
+    nw = a.why;
+    if (a.r.length) {
+      const lg = env.LOG && !test ? randomId() : null;
+      if (!test && mem.rrDay && mem.rrDay.d === today()) mem.rrDay.n++;
+      if (lg) waitLater(ctx, logSearch(env, lg, q, a.r, true));
+      return json(req, Object.assign({ r: a.r, rr: true, rrw: 'ok', lg }, test ? { nw } : {}));
+    }
+  }
   const [qv] = await embed(env, [q]);
   const dim = meta.dim, n = meta.ids.length, vec = mem.vec, sc = meta.sc;
 
@@ -345,34 +365,31 @@ async function handleSearch(req, env, ctx) {
     const c = x.best;
     return { l: x.l, m: x.s, e: x.e, b: c.m, s: Math.round(c.s * 1000) / 1000, q: c.q, t: c.t };
   });
-  const lg = env.LOG ? randomId() : null;
+  const lg = env.LOG && !test ? randomId() : null;
   if (lg) waitLater(ctx, logSearch(env, lg, q, results, !!order));
-  return json(req, { r: results, rr: !!order, rrw: why, lg });
+  return json(req, Object.assign({ r: results, rr: !!order, rrw: why, lg }, test ? { nw, of: linesSteps() } : {}));
 }
 
-// ===== تجربة الترشيح ثم الاختيار (x=1) =====
+// ===== البحث الجديد: ترشيح ثم اختيار =====
 // 1) سؤال الزائر كما كتبه يصير متجهًا، ويُقارن بسطور الفهرس المراجَعة وبدقائق كلام الكوتش في الفهرس الحالي.
 // 2) أقرب المواضع من المصدرين تُدمج بالتناوب في قائمة قصيرة، مرتبة بالقرب من السؤال لا بترتيب اللقاءات.
-// 3) نموذجان (الصغير والأقوى) يقرآن القائمة نفسها بالتعليمات نفسها، وكل منهما يصنفها: رد مباشر، ثم الفكرة نفسها، والبعيد لا يظهر.
-// متجهات السطور لها مفاتيح مستقلة في KV (تبدأ بـ x1:) فلا تمس الفهرس الذي يستعمله الزوار، ولا تدخل التجربة سجل الأسئلة
-const TRIAL_TOP = 5;           // أقصى عدد من النتائج
-const TRIAL_PICK = 8;          // أقصى عدد من المواضع يذكره النموذج: المتلاصق منها يصير مقطعًا واحدًا
-const TRIAL_DAY_MAX = 27;      // حد يومي للتجربة (بتوقيت UTC): اختبار كامل وبضعة أسئلة مفردة، والباقي من الرصيد المجاني لبحث الزوار
-const STRONG_MODEL = '@cf/openai/gpt-oss-120b';
-const STRONG_MAX = 1500;       // يفكر النموذج الأقوى قبل أن يجيب، وتفكيره محسوب من هذا الحد
-const TRIAL_LIST = 70;         // أقصى عدد من المواضع يقرؤها النموذج
-const TRIAL_POOL = 48;         // أقرب المرشحين من كل مصدر قبل الدمج
-const TRIAL_WORDS = 14;        // أقصى كلمات من كلام الكوتش تحت الموضع
+// 3) النموذج يقرأ هذه القائمة وحدها ويختار الرد المباشر ثم الفكرة نفسها، والبعيد لا يظهر ولا يُكمَّل العدد.
+// متجهات السطور لها مفاتيح مستقلة في KV (تبدأ بـ x1:) فلا تمس الفهرس الذي يستعمله البحث الحالي
+const NEW_TOP = TOP;         // أقصى عدد من النتائج
+const NEW_PICK = 8;          // أقصى عدد من المواضع يذكره النموذج: المتلاصق منها يصير مقطعًا واحدًا
+const NEW_LIST = 70;         // أقصى عدد من المواضع يقرؤها النموذج
+const NEW_POOL = 48;         // أقرب المرشحين من كل مصدر قبل الدمج
+const NEW_WORDS = 14;        // أقصى كلمات من كلام الكوتش تحت الموضع
 const NEAR_WORDS = 24;         // وأقصاها لكل جملة قريبة من السؤال، من مرشحي البحث الحالي
 const LINES_STEP = 100;        // سطور تُحوَّل إلى متجهات في كل طلب بناء
 const NOT_COACH = { L22: [44, 45] };   // دقائق في التفريغ بصوت غير الكوتش
-const TRIAL_SYS = 'أنت تساعد في البحث داخل لقاءات مدرب يساعد الشباب على التعافي من إدمان الإباحية. '
+const NEW_SYS = 'أنت تساعد في البحث داخل لقاءات مدرب يساعد الشباب على التعافي من إدمان الإباحية. '
   + 'سيكتب الزائر بالعامية سؤالًا أو فكرة تدور في ذهنه، وقد تكون ناقصة أو كأنه يكلم نفسه. وأمامك مواضع مرقمة من اللقاءات: في كل موضع سطر يلخص الفكرة أو العذر الذي يرد عليه المدرب، وتحته جملة من كلامه. '
   + 'افهم أولًا ما يقصده الزائر: ما الفكرة أو العذر أو الشعور وراء كلامه؟ ثم صنف المواضع بحسب هذا القصد:\n'
   + 'A: يرد فيه المدرب على فكرة الزائر نفسها، أو يجيب عن سؤاله مباشرة.\n'
   + 'B: يناقش فيه المدرب الفكرة نفسها بكلمات أخرى أو بمثال آخر.\n'
   + 'C: موضوع آخر، أو كلام عام لا يفيد الزائر في فكرته، أو تشابه في الكلمات دون المعنى. لا تكتب أرقام هذا الصنف.\n'
-  + `رتب كل صنف من الأنسب إلى الأقل. اذكر كل موضع مناسب، حتى ${TRIAL_PICK} مواضع في الصنفين معًا، ولا تكمل العدد بما لا يناسب. وإن خلا صنف فاكتب بعده 0. `
+  + `رتب كل صنف من الأنسب إلى الأقل. اذكر كل موضع مناسب، حتى ${NEW_PICK} مواضع في الصنفين معًا، ولا تكمل العدد بما لا يناسب. وإن خلا صنف فاكتب بعده 0. `
   + 'أجب بسطرين فقط دون أي كلام آخر، على هذه الصورة:\nA: أرقام مفصولة بفواصل\nB: أرقام مفصولة بفواصل';
 
 // الشكل المحفوظ: معاملات التكبير (Float32 لكل سطر) ثم المتجهات بدقة 8 بت
@@ -444,14 +461,14 @@ function topRows(scores, k) {
   return best;
 }
 
-// القائمة القصيرة: سطر من الفهرس ثم دقيقة من الكلام بالتناوب، حتى TRIAL_LIST.
+// القائمة القصيرة: سطر من الفهرس ثم دقيقة من الكلام بالتناوب، حتى NEW_LIST.
 // أقرب POOL دقيقة هي نفسها مرشحو البحث الحالي، فتدخل كلها ومعها أقرب جملها إلى السؤال.
 // الدقيقة التي يغطيها موضع موجود تضيف إليه جملتها ولا تتكرر، والتي لها سطر في الفهرس تدخل بأقرب سطورها إلى السؤال
 async function shortlist(env, qv, lines) {
   const ids = mem.meta.ids;
   const ls = scoreRows(qv, lines.vec, lines.sc, TOC.length), ms = scoreRows(qv, mem.vec, mem.meta.sc, ids.length);
-  const topL = topRows(ls, TRIAL_POOL);
-  const topM = topRows(ms, TRIAL_POOL + 8).map(r => ids[r]).filter(([l, m]) => !(NOT_COACH[l] || []).includes(m)).slice(0, TRIAL_POOL);
+  const topL = topRows(ls, NEW_POOL);
+  const topM = topRows(ms, NEW_POOL + 8).map(r => ids[r]).filter(([l, m]) => !(NOT_COACH[l] || []).includes(m)).slice(0, NEW_POOL);
 
   // نصوص الدقيقة تُقرأ عند الحاجة فقط: لمرشحي البحث الحالي (لاختيار أقرب جملة)، وللدقيقة التي لا سطر لها
   const said = topM.map(([l, m]) => ({ l, m, p: '', ps: null, best: null }));
@@ -477,10 +494,10 @@ async function shortlist(env, qv, lines) {
     has.add(i); list.push(it);
     return it;
   };
-  for (let k = 0; k < TRIAL_POOL && list.length < TRIAL_LIST; k++) {
+  for (let k = 0; k < NEW_POOL && list.length < NEW_LIST; k++) {
     if (k < topL.length && !has.has(topL[k])) addLine(topL[k]);
     const x = said[k];
-    if (!x || list.length >= TRIAL_LIST) continue;
+    if (!x || list.length >= NEW_LIST) continue;
     let it = list.find(y => y.l === x.l && x.m >= y.s && x.m <= y.e);
     if (!it) {
       let bi = -1;
@@ -501,65 +518,50 @@ async function shortlist(env, qv, lines) {
   return list;
 }
 
-// نص الجواب وسبب توقفه وعدد وحدات النص، أيًا كان شكل الرد (response أو choices أو output)
+// نص جواب النموذج، بأي من شكلي الرد
 function replyOf(r) {
-  const u = (r && r.usage) || {}, c = r && r.choices && r.choices[0];
-  let txt = '';
-  if (c) txt = (c.message && c.message.content) || c.text || '';
-  else if (r && typeof r.response === 'string') txt = r.response;
-  else if (r && Array.isArray(r.output)) txt = r.output.filter(x => x.type === 'message').flatMap(x => x.content || []).map(x => x.text || '').join('');
-  else if (r && r.output_text) txt = r.output_text;
-  return {
-    txt: String(txt).replace(/<think>[\s\S]*?(<\/think>|$)/g, '').replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x660)),
-    fin: (c && c.finish_reason) || (r && r.incomplete_details && r.incomplete_details.reason) || '',
-    use: { in: u.prompt_tokens || u.input_tokens || 0, out: u.completion_tokens || u.output_tokens || 0 },
-  };
+  const c = r && r.choices && r.choices[0];
+  const txt = c ? (c.message && c.message.content) || c.text || '' : (r && typeof r.response === 'string' ? r.response : '');
+  return String(txt).replace(/<think>[\s\S]*?(<\/think>|$)/g, '').replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x660));
 }
-const runSmall = (env, messages) => env.AI.run(RERANK_MODEL, {
-  messages, max_completion_tokens: 100, temperature: 0, seed: RERANK_SEED, chat_template_kwargs: { enable_thinking: false },
-});
-// الحرارة تُترك على القيمة المعتادة لهذا النموذج: خفضها قد يجعل تفكيره يدور حتى ينفد الحد
-const runStrong = (env, messages) => env.AI.run(STRONG_MODEL, {
-  messages, max_tokens: STRONG_MAX, reasoning_effort: 'low', seed: RERANK_SEED,
-});
-
-const trialMessages = (q, list) => {
+const newMessages = (q, list) => {
   const text = list.map((x, i) => `[${i + 1}] ${x.t || x.p}\nمن كلامه: `
-    + (x.near.length ? x.near.map(y => headWords(y.q, NEAR_WORDS)).join(' … ') : headWords(x.eq, TRIAL_WORDS))).join('\n');
+    + (x.near.length ? x.near.map(y => headWords(y.q, NEAR_WORDS)).join(' … ') : headWords(x.eq, NEW_WORDS))).join('\n');
   return [
-    { role: 'system', content: TRIAL_SYS },
+    { role: 'system', content: NEW_SYS },
     { role: 'user', content: `كلام الزائر: «${q}»\n\nالمواضع:\n${text}\n\nكلام الزائر مرة أخرى: «${q}»\nالجواب:` },
   ];
 };
-// يعيد { ok, why, r, use }. تعذّر أحد النموذجين يظهر في مكانه ولا يُضيع جواب الآخر
-async function pickTrial(run, env, messages, list) {
-  let use = { in: 0, out: 0 };
-  try {
-    const raw = await run(env, messages), a = replyOf(raw);
-    use = a.use;
-    const got = { A: [], B: [], C: [], '': [] };
-    let k = '', nums = 0;
-    for (const [x] of a.txt.matchAll(/(?<![A-Za-z])[ABC](?![A-Za-z])|\d+/g)) {
-      if (/[ABC]/.test(x)) { k = x; continue; }
-      const i = Number(x) - 1;
-      nums++;
-      if (i >= 0 && i < list.length && !Object.values(got).some(y => y.includes(i))) got[k].push(i);
-    }
-    const all = ['A', 'B', ''].flatMap(c => got[c].map(i => Object.assign({ k: c }, list[i]))).slice(0, TRIAL_PICK);
-    const cutOff = a.fin && a.fin !== 'stop' ? ' (' + a.fin + ')' : '';
-    if (!nums || (!all.length && !/(?<!\d)0(?!\d)/.test(a.txt))) throw new Error('no numbers' + cutOff + ': ' + (a.txt || JSON.stringify(raw) || '').slice(0, 160));
-    return { ok: true, why: (all.length ? 'ok' : 'none') + cutOff, r: trialClips(all).slice(0, TRIAL_TOP), use };
-  } catch (e) {
-    return { ok: false, why: 'error: ' + String((e && e.message) || e).slice(0, 200), r: [], use };
+// المواضع التي اختارها النموذج بترتيبها. قائمة فارغة: لا يناسب شيء. ويرمي خطأ إن لم يُفهم الجواب
+async function pickPlaces(env, q, list) {
+  const ask = env.AI.run(RERANK_MODEL, {
+    messages: newMessages(q, list),
+    max_completion_tokens: 100, temperature: 0, seed: RERANK_SEED, chat_template_kwargs: { enable_thinking: false },
+  });
+  let timer;
+  const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error('timeout')), NEW_TIMEOUT); });
+  const raw = await Promise.race([ask, late]).finally(() => clearTimeout(timer));
+  const txt = replyOf(raw);
+  const got = { A: [], B: [], C: [], '': [] };
+  let k = '', nums = 0;
+  for (const [x] of txt.matchAll(/(?<![A-Za-z])[ABC](?![A-Za-z])|\d+/g)) {
+    if (/[ABC]/.test(x)) { k = x; continue; }
+    const i = Number(x) - 1;
+    nums++;
+    if (i >= 0 && i < list.length && !Object.values(got).some(y => y.includes(i))) got[k].push(i);
   }
+  const all = [...got.A, ...got.B, ...got['']].slice(0, NEW_PICK).map(i => list[i]);
+  if (!nums || (!all.length && !/(?<!\d)0(?!\d)/.test(txt))) throw new Error('no numbers: ' + (txt || JSON.stringify(raw) || '').slice(0, 100));
+  return all;
 }
 
-// عدد أسئلة التجربة اليوم: في الذاكرة وفي KV معًا، فلا يتجاوز الحد إن تبدّل الخادم
-async function trialCapped(env, day) {
-  const key = 'x1:n:' + day;
-  const n = Math.max(mem.trial.n, Number(await env.INDEX.get(key).catch(() => 0)) || 0);
-  if (n >= TRIAL_DAY_MAX) return true;
-  mem.trial.n = n + 1;
+// عدد الأسئلة اليوم: في الذاكرة وفي KV معًا، فلا يتجاوز الحد كثيرًا إن تبدّل الخادم
+async function newCapped(env, test) {
+  const key = (test ? 'x1:t:' : 'x1:v:') + today(), max = test ? TEST_DAY_MAX : NEW_DAY_MAX;
+  if (!mem.count) mem.count = new Map();
+  const n = Math.max(mem.count.get(key) || 0, Number(await env.INDEX.get(key).catch(() => 0)) || 0);
+  if (n >= max) return true;
+  mem.count.set(key, n + 1);
   await env.INDEX.put(key, String(n + 1), { expirationTtl: 172800 }).catch(() => {});
   return false;
 }
@@ -571,49 +573,62 @@ function alike(a, b) {
   x.forEach(w => { if (y.has(w)) n++; });
   return n >= Math.min(x.size, y.size) * 0.6;
 }
-// المواضع المختارة مقاطعَ بدقائقها، والمتلاصق منها في اللقاء نفسه مقطع واحد
-function trialClips(items) {
-  const out = [];
-  for (const x of items) {
-    const qs = [{ m: x.em, q: x.eq }].concat(x.near.filter(y => !alike(y.q, x.eq)));
-    const c = out.find(y => y.l === x.l && x.s <= y.e + 1 && x.e >= y.s - 1 && Math.max(y.e, x.e) - Math.min(y.s, x.s) + 1 <= CLIP_MAX);
-    if (c) { c.s = Math.min(c.s, x.s); c.e = Math.max(c.e, x.e); if (x.t) c.p.push(x.t); c.q.push(...qs); }
-    else out.push({ l: x.l, s: x.s, e: x.e, b: x.em, k: x.k, p: x.t ? [x.t] : [], q: qs });
-  }
-  return out.map(c => ({
-    l: c.l, m: c.s, e: Math.max(c.e, c.s + CLIP_MIN - 1), b: c.b, k: c.k, p: c.p,
-    q: [...new Set(c.q.slice(0, PICK).sort((a, b) => a.m - b.m).map(x => x.q))],
+// المواضع المختارة مقاطعَ بشكل نتائج البحث الحالي: كلام الكوتش وحده، والمتلاصق في اللقاء نفسه مقطع واحد
+async function placeClips(env, items) {
+  let out = items.map(x => ({
+    l: x.l, s: x.s, e: x.e, b: x.em,
+    q: [{ m: x.em, q: x.eq }].concat(x.near.filter(y => !alike(y.q, x.eq))),
   }));
+  for (let i = 0; i < out.length; i++) {
+    for (let j = i + 1; j < out.length; j++) {
+      const a = out[i], b = out[j];
+      if (a.l !== b.l || b.s > a.e + 1 || b.e < a.s - 1 || Math.max(a.e, b.e) - Math.min(a.s, b.s) + 1 > CLIP_MAX) continue;
+      a.s = Math.min(a.s, b.s); a.e = Math.max(a.e, b.e); a.q.push(...b.q);
+      out.splice(j, 1); j = i;
+    }
+  }
+  out = out.slice(0, NEW_TOP);
+  // مقاطع اللقاء الواحد متتالية بترتيب دقائقها، في موضع أفضلها، كما في البحث الحالي
+  const ordered = [];
+  out.forEach(x => { if (!ordered.includes(x)) out.filter(y => y.l === x.l).sort((a, b) => a.s - b.s).forEach(y => ordered.push(y)); });
+  const res = [];
+  for (const c of ordered) {
+    const lt = await lectureTexts(env, c.l);
+    res.push({
+      l: c.l, m: c.s, e: Math.max(c.e, c.s + CLIP_MIN - 1), b: c.b,
+      q: [...new Set(c.q.slice(0, PICK).sort((a, b) => a.m - b.m).map(x => x.q))], t: lt.t[c.b] || '',
+    });
+  }
+  return res;
 }
 
-// step: رقم جزء من متجهات السطور تطلب صفحة الاختبار بناءه في أول مرة، أو عدد الأجزاء كلها للبحث بعد اكتمالها
-async function handleTrial(req, env, q, step) {
-  const of = linesSteps();
-  const day = today();
-  if (!mem.trial || mem.trial.day !== day) mem.trial = { day, n: 0, b: 0 };
-  // أي تعذّر يظهر في صفحة الاختبار صريحًا، ولا تحل محله نتائج البحث الحالي
+// يعيد { r, why }: قائمة فارغة تعني أن البحث الحالي يكمل، وwhy سبب قصير لصفحة الاختبار
+async function newSearch(env, q, test) {
   try {
-    const k = /^\d{1,3}$/.test(step || '') ? Number(step) : -1;
-    if (k >= 0 && k < of) {
-      if (!mem.lines) {
-        if (mem.trial.b >= of * 4) return json(req, { r: [], ok: false, why: 'cap' });
-        mem.trial.b++;
-        await buildLines(env, k);
-      }
-      return json(req, { built: k + 1, of });
-    }
-    const lines = await loadLines(env, k === of);
-    if (!lines) return json(req, { r: [], ok: false, why: `lines 0/${of}`, of });
-    if (lines.dim !== mem.meta.dim) return json(req, { r: [], ok: false, why: 'error: dim' });
-    if (await trialCapped(env, day)) return json(req, { r: [], ok: false, why: 'cap' });
+    const lines = await loadLines(env, false);
+    if (!lines || lines.dim !== mem.meta.dim) return { r: [], why: 'lines' };
+    if (await newCapped(env, test)) return { r: [], why: 'cap' };
     const [qv] = await embed(env, [q]);
-    const list = await shortlist(env, qv, lines);
-    const messages = trialMessages(q, list);
-    const [small, strong] = await Promise.all([runSmall, runStrong].map(run => pickTrial(run, env, messages, list)));
-    // القائمة القصيرة نفسها تعود مع الجواب لمعرفة سبب غياب أي موضع (الرقم الأخير: 1 لمرشحي البحث الحالي)
-    return json(req, { ok: true, small, strong, list: list.map(x => [x.l, x.s, x.e, x.now ? 1 : 0]) });
+    const all = await pickPlaces(env, q, await shortlist(env, qv, lines));
+    return { r: await placeClips(env, all), why: all.length ? 'ok' : 'none' };
   } catch (e) {
-    return json(req, { r: [], ok: false, why: 'error: ' + String((e && e.message) || e).slice(0, 160) });
+    return { r: [], why: 'error: ' + String((e && e.message) || e).slice(0, 160) };
+  }
+}
+// بناء جزء من متجهات السطور، تطلبه صفحة الاختبار إن لم تكن السطور جاهزة. وبعد آخر جزء تُجمع كلها
+async function handleBuild(req, env, step) {
+  const of = linesSteps(), k = /^\d{1,3}$/.test(step) ? Number(step) : -1;
+  try {
+    if (k < 0 || k > of) return json(req, { error: 'bad' }, 400);
+    if (k === of) return json(req, { built: (await loadLines(env, true)) ? of : 0, of });
+    if (!mem.lines) {
+      mem.builds = (mem.builds || 0) + 1;
+      if (mem.builds > of * 4) return json(req, { error: 'busy' }, 429);
+      await buildLines(env, k);
+    }
+    return json(req, { built: k + 1, of });
+  } catch (e) {
+    return json(req, { error: String((e && e.message) || e).slice(0, 160) }, 500);
   }
 }
 
@@ -810,7 +825,7 @@ async function rerankCapped(env) {
   const d = today(), now = Date.now();
   if (!mem.rrDay || mem.rrDay.d !== d) mem.rrDay = { d, n: 0, at: 0 };
   // قرب الحد يُقرأ العدد من القاعدة في كل بحث، فلا يتجاوزه أكثر من بحثين أو ثلاثة
-  if (env.LOG && (now - mem.rrDay.at > 30000 || mem.rrDay.n >= RERANK_DAY_MAX - 30)) {
+  if (env.LOG && (now - mem.rrDay.at > 30000 || mem.rrDay.n >= RERANK_CAP - 30)) {
     try {
       await logTable(env);
       const r = await env.LOG.prepare('SELECT COUNT(*) AS n FROM searches WHERE d = ? AND rr = 1').bind(d).all();
@@ -818,7 +833,7 @@ async function rerankCapped(env) {
       mem.rrDay.n = Math.max(mem.rrDay.n, n); mem.rrDay.at = now;
     } catch (e) {}
   }
-  return mem.rrDay.n >= RERANK_DAY_MAX;
+  return mem.rrDay.n >= RERANK_CAP;
 }
 const randomId = () => { const a = new Uint8Array(12); crypto.getRandomValues(a); return [...a].map(x => x.toString(16).padStart(2, '0')).join(''); };
 const today = () => new Date().toISOString().slice(0, 10);
@@ -894,7 +909,7 @@ async function handleLogList(req, env) {
   const days = await env.LOG.prepare('SELECT d, COUNT(*) AS n, SUM(rr) AS r FROM searches GROUP BY d ORDER BY d').all();
   const daily = (days.results || []).map(x => ({ d: x.d, n: Number(x.n) || 0, r: Number(x.r) || 0 }));
   const rows = (out.results || []).map(x => { let res = []; try { res = JSON.parse(x.res || '[]'); } catch (e) {} return { d: x.d, q: x.q, res, rr: !!x.rr, o: !!x.opened }; });
-  return json(req, { rows, daily, today: today(), cap: RERANK_DAY_MAX });
+  return json(req, { rows, daily, today: today(), cap: RERANK_CAP });
 }
 
 export default {
