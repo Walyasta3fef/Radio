@@ -42,7 +42,6 @@ h3{font-size:22px;line-height:1.5;color:var(--amber);margin:28px 0 0}
 .act button,.act a{color:var(--soft);padding:8px 0;white-space:nowrap;min-height:44px;display:inline-flex;align-items:center;text-decoration:none}
 .act button::before,.act a::before{content:"";width:16px;height:16px;margin-inline-end:6px;background:currentColor;-webkit-mask:var(--i) center/contain no-repeat;mask:var(--i) center/contain no-repeat;flex:none}
 .act .n{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linejoin='round'%3E%3Cpath d='M4 20l1-5L16 4l4 4L9 19z'/%3E%3C/svg%3E")}
-.act .l{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 4v16l13-8z'/%3E%3C/svg%3E")}
 .has .act .n{color:var(--amber);font-weight:700}
 .mk{display:inline-flex;margin-inline:-10px}
 .act .m{width:40px;justify-content:center;padding:0;border-radius:22px;font:20px/1 "Noto Color Emoji","Apple Color Emoji","Segoe UI Emoji",sans-serif}
@@ -72,23 +71,6 @@ textarea::placeholder{color:var(--soft);opacity:1}
 #list [aria-current] b{color:var(--deep);text-decoration:underline;text-underline-offset:6px}
 #list em{font-style:normal;font-size:15px;color:var(--amber);white-space:nowrap}
 #bar>#more{padding-top:0}
-.draft{margin-top:64px;padding:18px 12px 8px;border:1.5px dashed var(--soft);border-radius:12px}
-.draft h2{margin:0;font-size:24px}
-.draft details{border-top:1px solid var(--line)}
-.draft summary{display:flex;align-items:center;gap:10px;min-height:52px;padding:8px 0;cursor:pointer;list-style:none;font-size:19px;line-height:1.5;color:var(--deep);font-weight:700}
-.draft summary::-webkit-details-marker{display:none}
-.draft summary::after{content:"";width:9px;height:9px;flex:none;border:solid currentColor;border-width:0 2px 2px 0;transform:translateY(-3px) rotate(45deg);transition:transform .2s}
-.draft details[open]>summary::after{transform:translateY(2px) rotate(225deg)}
-.draft summary span{flex:1}
-.draft small{font-size:16px;font-weight:400;color:var(--soft)}
-.draft .b{margin:0 -6px;padding:10px 6px 2px;border-top:1px solid var(--line);border-radius:0;font-size:19px;line-height:1.8}
-.draft summary+.b{border-top:0}
-.draft .w{font-size:16px;line-height:1.7;color:var(--soft);padding-top:4px}
-.draft .lb{margin:12px 0 2px;font-size:16px;font-weight:700;color:var(--deep)}
-.draft .lb:first-child{margin-top:0}
-.draft .now{margin:4px 0 8px;padding:2px 12px 2px 0;border-right:3px solid var(--line)}
-.draft .now small{display:block;line-height:1.7}
-.draft .ans{margin:0}
 .next{display:block;width:100%;margin-top:48px;border:1.5px solid var(--line);border-radius:12px;padding:14px 16px;color:var(--deep);font-weight:700;font-size:21px;line-height:1.5;text-align:center}
 .go{animation:g 2.4s}@keyframes g{0%,55%{box-shadow:0 0 0 3px var(--amber)}}
 @media(prefers-reduced-motion:reduce){.go{animation:none;outline:3px solid var(--amber)}}
@@ -102,7 +84,6 @@ textarea::placeholder{color:var(--soft);opacity:1}
 .spin{display:inline-block;width:22px;height:22px;vertical-align:middle;border:3px solid currentColor;border-top-color:transparent;border-radius:50%;animation:sp 1s linear infinite}
 @keyframes sp{to{transform:rotate(1turn)}}
 #wrong{margin:10px 0 0;color:var(--err);font-size:18px;line-height:1.6;min-height:29px}
-.act .o{color:var(--soft);display:inline-flex;align-items:center;min-height:44px}
 .st:empty{min-height:0}
 #bar #copy{display:block;width:100%;margin:10px 0 6px;padding:8px 14px;border:1.5px solid var(--line);border-radius:12px;color:var(--deep);font-weight:700;text-align:center}
 #list{overscroll-behavior:contain}
@@ -111,6 +92,15 @@ textarea::placeholder{color:var(--soft);opacity:1}
 #copybox textarea{flex:1;overflow:auto;user-select:text;-webkit-user-select:text}
 #copybox button{align-self:center;width:52px;font-size:26px;line-height:1}
 @media(prefers-reduced-motion:reduce){.spin{animation-duration:3s}}
+
+mark{background:none;color:inherit;text-decoration:underline dotted var(--amber) 2px;text-underline-offset:.42em;-webkit-text-decoration:underline dotted var(--amber)}
+.key{margin:10px 0 0;font-size:16px;line-height:2;color:var(--soft)}
+.b>.tg{margin:6px 0 2px;padding:2px 12px 4px 0;border-right:3px solid var(--line);font-size:17px;line-height:1.75;color:var(--soft);text-align:start}
+.tg b{color:var(--deep)}
+.b>.tg.ask{border-color:var(--amber);color:var(--ink)}
+.tg.ask b{color:var(--amber)}
+#sub:empty{display:none}
+#chs .pt{margin:18px 0 2px;font-size:16px;font-weight:700;color:var(--amber)}
 </style>
 </head>
 <body>
@@ -184,53 +174,41 @@ const pack=()=>packing||(packing=fetch(FILE,{cache:'no-cache'}).then(r=>{if(!r.o
 const part=async(key,i)=>JSON.parse(dec.decode(inflate(await open_(key,PACK.d[i],'d'+i))));
 
 /* ---------- الفصول ---------- */
-let IDX=[],L={},CH=null,chap=null;
-const S={},BOX={},C={},READ=LS.get('read')||{};    // S: حالة كل فقرة. C: الفصول المفتوحة التشفير
+let IDX=[],CH=null,chap=null;
+const S={},BOX={},C={},READ=LS.get('read2')||{};    // S: حالة كل فقرة. C: الفصول المفتوحة التشفير
 const MV=[['yes','👍','موافق'],['mid','😐','موافق، لكن ليس تمامًا']];
 const loading={};
 /* يفك تشفير فصل، ويجهز حالة فقراته */
 const load=i=>loading[i]||(loading[i]=part(KEY,i+1).then(c=>{
   c.i=i;C[c.id]=c;
-  for(const b of c.blocks)if(!'h g stop'.split(' ').includes(b.k))state(c,b,false);
-  for(const g of c.cut||[])for(const b of g.i)state(c,b,true);
+  for(const b of [...c.top,...c.blocks])if(b.k!=='h'&&b.k!=='stop')state(c,b);
   return c;
 }).catch(e=>{delete loading[i];throw e}));
-function state(c,b,cut){
-  const s=S[b.id]={id:b.id,ch:c.id,b,cut,text:'',mark:'',base:{t:'',m:''},dirty:false,timer:0,k:''};
+function state(c,b){
+  const s=S[b.id]={id:b.id,ch:c.id,b,text:'',mark:'',base:{t:'',m:''},dirty:false,timer:0,k:''};
   const v=SV[b.id];if(v){s.text=v.t;s.mark=v.m;s.base={t:v.t,m:v.m}}
   const d=LS.get('d:'+b.id);if(d&&typeof d.t==='string'){s.base=d.b;s.sent=d.s;s.text=d.t;s.mark=d.m;settle(s);if(s.dirty)due(s,0)}
 }
+/* الجمل المعلَّمة داخل الفقرة: خط منقّط خفيف تحت الجملة نفسها */
+function marked(e,b){let p=0;for(const [a,n] of b.m||[]){e.append(b.t.slice(p,a),el('mark','',b.t.slice(a,a+n)));p=a+n}e.append(b.t.slice(p));return e}
+const tag=x=>{const p=el('p',x.e?'tg ask':'tg');p.append(el('b','',x.l),' ',x.t);return p};
 function piece(s){
   const b=s.b,d=s.d=el('section','b '+(b.k||'d'));d.id=b.id;
-  d.append(el('p','',b.t));
-  if(s.cut){
-    const c=b.c||[];
-    if(c.length){d.append(el('p','lb',L.now));let h=null,q;for(const x of c){if(x.h!==h){q=el('div','now');q.append(el('small','',h=x.h));d.append(q)}q.append(el('p','',x.t))}}
-    if(b.y&&c.length)d.append(el('p','lb',L.ask),el('p','ans',b.y));
-    if(b.w)d.append(el('p','w',b.w));
-  }
+  d.append(b.l?tag(b):marked(el('p'),b));
+  for(const x of b.n||[])d.append(tag(x));
   const act=el('div','act'),n=s.nb=el('button','n','ملاحظة');n.type='button';n.setAttribute('aria-expanded','false');n.onclick=()=>s.open&&!s.text.trim()?shut(s):show(s,true);
   const g=el('span','mk');s.mb=MV.map(([v,i,l])=>{const m=el('button','m');m.type='button';m.setAttribute('aria-label',l);m.append(el('span','',i));m.onclick=()=>{s.mark=s.mark===v?'':v;changed(s,0)};g.append(m);return m});
   act.append(n,g);
-  for(const x of b.a||[]){const a=el('a','l',x.l);a.href='./#/lecture/'+x.u;a.target='_blank';a.rel='noopener';act.append(a)}
-  if(b.post)act.append(el('span','o',L.post));
   s.st=el('div','st');s.st.setAttribute('role','status');d.append(act,s.st);
   if(s.text.trim())show(s,false);paint(s);say(s);return d;
 }
 function build(c){
   const m=el('div');m.hidden=true;
+  if(c.blocks.some(b=>b.m)){const y=el('p','key');y.append(el('mark','','جملة ليست بلفظك'));m.append(y)}
+  for(const b of c.top)m.append(piece(S[b.id]));
   for(const b of c.blocks){
     if(S[b.id]){m.append(piece(S[b.id]));continue}
-    const h=b.k==='stop'?el('div','stop',b.t):el(b.k==='h'?'h2':'h3','',b.t);h.id=b.id;m.append(h);
-  }
-  if(c.cut?.length){
-    const w=el('div','draft');w.append(el('h2','','مقاطع لم تُكتب في هذا الفصل'));
-    for(const g of c.cut){
-      const e=el('details'),y=el('summary');y.append(el('span','',g.t),el('small','',ar(g.i.length)));e.append(y);
-      for(const x of g.i)e.append(piece(S[x.id]));
-      e.ontoggle=()=>{if(e.open)for(const x of g.i)grow(S[x.id])};w.append(e);
-    }
-    m.append(w);
+    const h=b.k==='stop'?el('div','stop',b.t):marked(el('h2'),b);h.id=b.id;m.append(h);
   }
   const nx=IDX[c.i+1];if(nx){const n=el('button','next','الفصل التالي: '+nx.title);n.type='button';n.onclick=()=>go(nx.id);m.append(n)}
   $('main').append(m);BOX[c.id]=m;
@@ -355,7 +333,7 @@ $('cnt').onclick=()=>{const a=[...BOX[CH].querySelectorAll('.b.has')];if(a.lengt
 function jump(e){const f=e.closest('details');if(f)f.open=true;e.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});e.classList.remove('go');void e.offsetWidth;e.classList.add('go')}
 function fill(){
   const l=$('chs'),n={};for(const s of Object.values(S))if(s.text.trim())n[s.ch]=(n[s.ch]||0)+1;l.textContent='';
-  for(const x of IDX){const b=el('button'),t=el('span');b.type='button';t.append(el('small','',x.label+(READ[x.id]?' · '+pctText(READ[x.id]):'')),el('b','',x.title));b.append(t);
+  let pt='';for(const x of IDX){if(x.part&&x.part!==pt)l.append(el('p','pt',pt=x.part));const b=el('button'),t=el('span');b.type='button';t.append(el('small','',[x.label,READ[x.id]?pctText(READ[x.id]):''].filter(Boolean).join(' · ')),el('b','',x.title));b.append(t);
     if(n[x.id])b.append(el('em','',nText(n[x.id])));if(x.id===CH)b.setAttribute('aria-current','true');b.onclick=()=>go(x.id);l.append(b)}
 }
 function menu(o){$('list').hidden=!o;$('pick').setAttribute('aria-expanded',String(o));if(o)fill()}
@@ -387,7 +365,7 @@ function pctHere(){
   const len=chap.len||(chap.len=bl.reduce((o,b)=>(o.push(o[o.length-1]+b.t.length),o),[0]));
   return Math.min(99,Math.floor(100*(len[a]+bl[a].t.length*Math.min(1,(line-r.top)/Math.max(1,r.height)))/len[bl.length]));
 }
-function setRead(){const n=pctHere();if(n>(READ[CH]||0)){READ[CH]=n;LS.set('read',READ);showPct()}}
+function setRead(){const n=pctHere();if(n>(READ[CH]||0)){READ[CH]=n;LS.set('read2',READ);showPct()}}
 addEventListener('scroll',()=>{
   if(!chap||!moved)return;clearTimeout(st);clearTimeout(restT);clearTimeout(stayT);
   st=setTimeout(()=>{const i=under(innerHeight*.4),id=chap.blocks[i].id;if(id===pos)return;if(back){if(i<chap.blocks.findIndex(b=>b.id===back))return;back=null;$('more').hidden=true}pos=id;LS.set('pos:'+CH,id)},900);
@@ -399,13 +377,13 @@ addEventListener('scroll',()=>{
 function gather(){
   const out=[],used=new Set(),cut=t=>{t=t.replace(/\s+/g,' ').trim();return t.length>90?t.slice(0,90).replace(/\s\S*$/,'')+'…':t};
   const face=v=>MV.find(m=>m[0]===v)?.[1]||'';
-  const one=(id,q,a,t,m)=>[/^«/.test(q.trim())?cut(q):'«'+cut(q)+'»',[id,...a].join(' · '),[face(m),t.trim()].filter(Boolean).join(' ')].join('\n');
+  const one=(id,q,t,m)=>[/^«/.test(q.trim())?cut(q):'«'+cut(q)+'»',id,[face(m),t.trim()].filter(Boolean).join(' ')].join('\n');
   for(const x of IDX){
-    const c=C[x.id];if(!c)continue;const a=[],b=[];
-    for(const s of [...c.blocks,...(c.cut||[]).flatMap(g=>g.i)].map(b=>S[b.id])){if(!s)continue;used.add(s.id);if(s.text.trim()||s.mark==='mid')(s.cut?b:a).push(one(s.id,s.b.t,(s.b.a||[]).map(l=>l.l),s.text,s.mark))}
-    if(a.length||b.length)out.push([x.label+': '+x.title,...a,...(b.length?['مقاطع لم تُكتب في هذا الفصل',...b]:[])].join('\n\n'));
+    const c=C[x.id];if(!c)continue;const a=[];
+    for(const s of [...c.top,...c.blocks].map(b=>S[b.id])){if(!s)continue;used.add(s.id);if(s.text.trim()||s.mark==='mid')a.push(one(s.id,s.b.t,s.text,s.mark))}
+    if(a.length)out.push([[x.label,x.title].filter(Boolean).join(': '),...a].join('\n\n'));
   }
-  const rest=Object.keys(SV).filter(id=>!used.has(id)&&SV[id].t.trim()).map(id=>one(id,SV[id].q||'',[],SV[id].t,SV[id].m));if(rest.length)out.push(rest.join('\n\n'));
+  const rest=Object.keys(SV).filter(id=>!used.has(id)&&SV[id].t.trim()).map(id=>one(id,SV[id].q||'',SV[id].t,SV[id].m));if(rest.length)out.push(rest.join('\n\n'));
   return out.join('\n\n———\n\n');
 }
 $('copy').onclick=async()=>{
@@ -420,7 +398,7 @@ $('copy').onclick=async()=>{
 /* ---------- البداية ---------- */
 function busy(on){const b=$('enter');b.disabled=on;b.setAttribute('aria-busy',String(on));b.textContent=on?'':'افتح الكتاب';if(on)b.append(el('i','spin'))}
 async function enter(k){                                // يرمي خطأ إن كانت الكلمة غير صحيحة
-  const key=await useKey(k.k),ix=await part(key,0);KEY=key;PATH=k.p;IDX=ix.chapters;L=ix.labels;
+  const key=await useKey(k.k),ix=await part(key,0);KEY=key;PATH=k.p;IDX=ix.chapters;
   LS.set('k',{s:PACK.s,k:k.k,p:k.p});
   const w=LS.get('ch');await go(IDX.some(x=>x.id===w)?w:ix.start||IDX[0].id,true);
   $('lock').hidden=true;$('book').hidden=false;for(const s of Object.values(S))grow(s);
