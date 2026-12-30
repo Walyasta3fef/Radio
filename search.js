@@ -275,23 +275,36 @@ const search = (() => {
 
 // =====================
 // البحث بالمعنى: الخادم يحوّل النص إلى متجه ويعيد أقرب 5 دقائق، ومن كل دقيقة أقرب جملتين.
-// يعمل مع الإنترنت فقط؛ وعند انقطاعه أو تعذّره تعرض صفحة البحث نتائج البحث بالكلمات
+// يعمل مع الإنترنت فقط؛ وعند انقطاعه تعرض صفحة البحث نتائج البحث بالكلمات.
+// وإن تعذّر لسبب عابر يُعاد مرة واحدة بصمت، ثم تظهر رسالة وزر لإعادة البحث
 // =====================
 const SEM_URL = 'https://walyastaafef-search.ka-abdullah1133.workers.dev/search';
 const SEM_BASE = SEM_URL.replace(/\/search$/, '');
 const SEM_TIMEOUT = 15000;
+const SEM_RETRY_WAIT = 800;      // قبل الإعادة الصامتة
+const SEM_RETRY_TIMEOUT = 10000; // مهلة الإعادة أقصر، فلا يطول انتظار الزائر
 
 const semantic = {
-  // يعيد { results } أو يرمي خطأ فيه kind: offline | busy | error
+  // يعيد { results, none } أو يرمي خطأ فيه kind: offline | busy | quota | error
+  // الإعادة للأخطاء العابرة وحدها: كثرة الطلبات ونفاد رصيد اليوم لا تصلحهما الإعادة
   query(q) {
+    return semantic.once(q, SEM_TIMEOUT).catch(e => {
+      if (e.kind !== 'error') throw e;
+      return new Promise(r => setTimeout(r, SEM_RETRY_WAIT)).then(() => semantic.once(q, SEM_RETRY_TIMEOUT));
+    });
+  },
+  once(q, timeout) {
     if (navigator.onLine === false) return Promise.reject({ kind: 'offline' });
     const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = setTimeout(() => ctl && ctl.abort(), SEM_TIMEOUT);
+    const timer = setTimeout(() => ctl && ctl.abort(), timeout);
     return fetch(SEM_URL + '?q=' + encodeURIComponent(q), { signal: ctl ? ctl.signal : undefined, cache: 'no-store' })
       .then(r => r.json().catch(() => ({})).then(j => {
         if (r.status === 429) throw { kind: 'busy' };
-        if (!r.ok || !Array.isArray(j.r)) throw { kind: 'error' };
+        if (!r.ok && /\b4006\b|daily free allocation/.test(String(j.detail || ''))) throw { kind: 'quota' };
+        // قائمة فارغة دون العلامة none ليست جوابًا بأن لا شيء يناسب
+        if (!r.ok || !Array.isArray(j.r) || (!j.r.length && !j.none)) throw { kind: 'error' };
         return {
+          none: !j.r.length,
           lg: typeof j.lg === 'string' ? j.lg : null,
           results: j.r.filter(x => x && LECTURE_BY_ID[x.l] && x.m > 0).map(x => ({
             lid: x.l, minute: x.m, quotes: (x.q || []).map(String), text: String(x.t || ''),

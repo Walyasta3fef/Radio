@@ -1302,6 +1302,7 @@ const ICON_PATHS = {
   check: html`<path d="M5 12l5 5L20 7"></path>`,
   search: html`<g><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.6-3.6"></path></g>`,
   clock: html`<g><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></g>`,
+  copy: html`<g><rect x="9" y="9" width="11" height="11" rx="2.5"></rect><path d="M5.5 15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v.5"></path></g>`,
   chevUp: html`<path d="M6 15l6-6 6 6"></path>`,
   chevDown: html`<path d="M6 9l6 6 6-6"></path>`,
   infoCircle: html`<g><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5M12 8h.01"></path></g>`,
@@ -2592,7 +2593,7 @@ function ContinueCard({ player }) {
       <div className=${'card tint-course next-step' + (active ? ' card-active' : '')}>
         <div className="ns-top">
           <span className="ns-label">${active ? t('playingHere') : t('nextStep')}</span>
-          <span className="ns-path" aria-label=${t('coreTitle') + ': ' + t('doneOf', { done: coreDone, count: COURSE_HEAD.length })}>
+          <span className="ns-path" aria-label=${t('coreTitle') + ': ' + t('doneOf', { done: coreDone, count: lecturesText(COURSE_HEAD.length) })}>
             <span aria-hidden="true">${t('coreTitle')}</span>
             <span className="ns-dots" aria-hidden="true">${COURSE_HEAD.map(c => html`<i key=${c}
               className=${progress.isDone(c) ? 'd' : c === id ? 'c' : ''}></i>`)}</span>
@@ -2883,6 +2884,7 @@ const SEARCH_SHOWN = 2;    // نتائج كل لقاء الظاهرة قبل «�
 
 const placesText = (n) => t(n === 1 ? 'searchPlacesOne' : n === 2 ? 'searchPlacesTwo' : n <= 10 ? 'searchPlacesFew' : 'searchPlacesMany', { n });
 const lecturesText = (n) => t(n === 1 ? 'searchLecturesOne' : n === 2 ? 'searchLecturesTwo' : n <= 10 ? 'searchLecturesFew' : 'searchLecturesMany', { n });
+const repliesText = (n) => t(n === 1 ? 'repliesOne' : n === 2 ? 'repliesTwo' : n <= 10 ? 'repliesFew' : 'repliesMany', { n });
 
 // هل سُمع هذا الموضع من قبل
 const heardAt = (lid, sec) => {
@@ -3094,7 +3096,7 @@ function SearchPage({ player }) {
   }, [q]);
 
   // بلا إنترنت: البحث بالكلمات أثناء الكتابة. ومع الإنترنت: البحث بالمعنى عند الضغط على زر البحث
-  const kwQuery = online ? (note ? sq : '') : dq;
+  const kwQuery = online ? (note === 'none' ? '' : note ? sq : '') : dq;
   const res = useMemo(() => (st === 'ready' && kwQuery ? search.run(kwQuery) : null), [kwQuery, st]);
   useEffect(() => { if (kwQuery !== searchUi.dq) { searchUi.dq = kwQuery; searchUi.open = {}; setOpen({}); } }, [kwQuery]);
   // تحت نتائج المعنى: نتائج الكلمات نفسها لنفس النص، مطويّة
@@ -3115,6 +3117,8 @@ function SearchPage({ player }) {
     semantic.query(text)
       .then(r => {
         if (id !== reqRef.current) return;
+        // بحث نجح ولم يجد ما يناسب: رسالة، لا نتائج بعيدة
+        if (r.none) { setSem(null); setNote('none'); remember({ sem: null, note: 'none' }); return; }
         if (!r.results.length) throw { kind: 'error' };
         const s2 = { q: text, results: r.results, lg: r.lg };
         setSem(s2); setNote(null); remember({ sem: s2, note: null });
@@ -3194,6 +3198,14 @@ function SearchPage({ player }) {
     </div>`;
   };
 
+  // نتائج الكلمات نفسها مطويّة في سطر واحد، تحت نتائج المعنى أو تحت رسالة التعذّر
+  const keywordFold = (kw) => kw && kw.places > 0 && html`<div className="sem-kw">
+    <button className="sem-kw-row" onClick=${() => { setKwOpen(!kwOpen); searchUi.kwOpen = !kwOpen; }} aria-expanded=${kwOpen}>
+      <span>${t('semWords', { n: kw.places })}</span><${Icon} name=${kwOpen ? 'chevUp' : 'chevDown'} size=${16} />
+    </button>
+    ${kwOpen && keywordBody(kw, sq, true)}
+  </div>`;
+
   let body;
   if (!typed || waiting) {
     body = home;
@@ -3227,17 +3239,21 @@ function SearchPage({ player }) {
           </div>`;
         })}
       </div>
-      ${extra && extra.places > 0 && html`<div className="sem-kw">
-        <button className="sem-kw-row" onClick=${() => { setKwOpen(!kwOpen); searchUi.kwOpen = !kwOpen; }} aria-expanded=${kwOpen}>
-          <span>${t('semWords', { n: extra.places })}</span><${Icon} name=${kwOpen ? 'chevUp' : 'chevDown'} size=${16} />
-        </button>
-        ${kwOpen && keywordBody(extra, sq, true)}
-      </div>`}
+      ${keywordFold(extra)}
+    </div>`;
+  } else if (online && note === 'none') {
+    body = html`<p className="sem-off" role="status"><${Icon} name="infoCircle" size=${15} /><span>${t('semNone')}</span></p>`;
+  } else if (online && note !== 'offline') {
+    // تعذّر البحث بعد الإعادة الصامتة: زر للإعادة، ونتائج الكلمات مطويّة تحته
+    body = html`<div className="srch-home">
+      <div className="sem-off sem-failed" role="status"><${Icon} name="infoCircle" size=${15} /><span>${t('semFail')}</span>
+        <button className="sem-play" onClick=${() => run(sq)}>${t('semRetry')}</button>
+      </div>
+      ${keywordFold(res)}
     </div>`;
   } else {
-    const why = !online || note === 'offline' ? 'semOffline' : 'semFail';
     body = html`<${React.Fragment}>
-      <p className="sem-off"><${Icon} name=${why === 'semOffline' ? 'wifiOff' : 'infoCircle'} size=${15} /><span>${t(why)}</span></p>
+      <p className="sem-off"><${Icon} name="wifiOff" size=${15} /><span>${t('semOffline')}</span></p>
       ${keywordBody(res, kwQuery)}
     <//>`;
   }
@@ -3441,8 +3457,8 @@ function CoursePage({ player, users }) {
         <${SumRing} value=${lap ? lap.percent : sum.percent} />
         <div className="sum-txt">
           <h1>${t('coursePageTitle')}</h1>
-          <span className="sum-sub">${lap ? t('lapDoneOf', { lap: lapName(lap.n), done: lap.done, count: lap.count })
-            : t('doneOf', { done: sum.done, count: sum.count })}</span>
+          <span className="sum-sub">${lap ? t('lapDoneOf', { lap: lapName(lap.n), done: lap.done, count: lecturesText(lap.count) })
+            : t('doneOf', { done: sum.done, count: lecturesText(sum.count) })}</span>
         </div>
         <${InfoTip} label=${t('infoLabel')} text=${t('courseInfo')}>
           <span className="pop-extra">
@@ -3491,7 +3507,7 @@ function CoursePage({ player, users }) {
             <div className="core-head">
               <span className="core-leaf"><${Icon} name="leaf" size=${15} /></span>
               <b>${t('coreTitle')}</b>
-              <span className="core-count">${t('doneOf', { done: headDone.length, count: COURSE_HEAD.length })}</span>
+              <span className="core-count">${t('doneOf', { done: headDone.length, count: lecturesText(COURSE_HEAD.length) })}</span>
             </div>
             <div className="core-bar" aria-hidden="true"><span style=${{ width: (headDone.length / COURSE_HEAD.length * 100) + '%' }}></span></div>
             <ol className="lessons core-list">${headDone.map(lessonRow)}</ol>
@@ -3503,7 +3519,7 @@ function CoursePage({ player, users }) {
         <div className="core-head">
           <span className="core-leaf"><${Icon} name="leaf" size=${15} /></span>
           <b>${t('coreTitle')}</b>
-          <span className="core-count">${t('doneOf', { done: headDone.length, count: COURSE_HEAD.length })}</span>
+          <span className="core-count">${t('doneOf', { done: headDone.length, count: lecturesText(COURSE_HEAD.length) })}</span>
         </div>
         <div className="core-bar" aria-hidden="true"><span style=${{ width: (headDone.length / COURSE_HEAD.length * 100) + '%' }}></span></div>
         <ol className="lessons core-list">${headLeft.map(lessonRow)}</ol>
@@ -4343,7 +4359,7 @@ function CommunityPage({ focus }) {
         <${HeartButton} count=${heartCount(p.id)} mine=${myHeart(p.id)} onToggle=${() => toggleHeart(p.id)} />
         <button className=${'act-btn' + (open ? ' on' : '')} onClick=${() => setExpanded(x => ({ ...x, [p.id]: !open }))} aria-expanded=${open}>
           <${Icon} name="chat" size=${16} />
-          <span>${open ? t('hideReplies') : rs.length ? t('repliesN', { n: rs.length }) : t('reply')}</span>
+          <span>${open ? t('hideReplies') : rs.length ? repliesText(rs.length) : t('reply')}</span>
           ${!open && newReplies > 0 && html`<i className="new-dot"></i>`}
         </button>
         ${menu(p, false)}
@@ -4989,7 +5005,35 @@ function SearchLogChart({ days, cap }) {
     <line x1="0" x2=${W} y1=${H + 0.5} y2=${H + 0.5} className="base" />
   </svg>`;
 }
+// السؤال ونتائجه نصًّا للنسخ: ما ظهر للزائر وقتها كما هو في السجل
+const slogRes = (r) => (r.res || []).filter(x => LECTURE_BY_ID[x[0]]);
+const slogText = (r) => [
+  '«' + r.q + '»',
+  r.d + ' · ' + t(r.o ? 'searchLogOpened' : 'searchLogNotOpened'),
+  ...(slogRes(r).length ? slogRes(r).map((x, i) => (i + 1) + '. ' + LECTURE_BY_ID[x[0]].title + ' · ' + t('semMinute', { m: x[1] })) : [t('searchLogNone')]),
+].join('\n');
+// نتائج السؤال المسجّلة، دون إعادة البحث: نص الدقيقة يُقرأ من الخادم بلا نموذج، والضغط يفتح اللقاء عندها
+function SearchLogResults({ row }) {
+  const list = slogRes(row);
+  const [texts, setTexts] = useState({});
+  useEffect(() => {
+    let on = true;
+    list.forEach(([lid, m], i) => semantic.clip(lid, m, m + 1)
+      .then(x => { if (on) setTexts(o => Object.assign({}, o, { [i]: Object.keys(x).map(Number).sort((a, b) => a - b).map(k => x[k]).join(' ') })); })
+      .catch(() => {}));
+    return () => { on = false; };
+  }, []);
+  if (!list.length) return html`<p className="slog-res">${t('searchLogNone')}</p>`;
+  return html`<div className="slog-open">
+    ${list.map(([lid, m], i) => html`<button key=${i} className="slog-hit" onClick=${() => go('#/lecture/' + lid + '?t=' + (m - 1) * 60)}>
+      <b>${LECTURE_BY_ID[lid].title}</b><span className="slog-min">${t('semMinute', { m })}</span>
+      ${texts[i] && html`<span className="slog-say" dir="auto">${texts[i]}</span>`}
+    </button>`)}
+  </div>`;
+}
 function SearchLogAdmin() {
+  const [openRow, setOpenRow] = useState(null);
+  const copy = (text) => copyText(text).then(() => flashToast(t('copied')), () => {});
   const [data, setData] = useState(null);
   const [err, setErr] = useState(false);
   const load = () => { setErr(false); setData(null); semantic.list().then(setData, () => setErr(true)); };
@@ -5012,11 +5056,17 @@ function SearchLogAdmin() {
     <p className="slog-chart-title">${t('searchStatChart')}</p>
     <${SearchLogChart} days=${days} cap=${data.cap} />
     <p className="acc-line hint">${t('searchLog90')} · ${rows.length}</p>
+    <button className="link-btn slog-copy-all" onClick=${() => copy(rows.map(slogText).join('\n\n'))}><${Icon} name="copy" size=${15} />${t('searchLogCopyAll')}</button>
     <ul className="slog-list">
       ${rows.map((r, i) => html`<li key=${i}>
-        <div className="slog-q" dir="auto">${r.q}</div>
-        <div className="slog-meta"><span>${r.d}</span><span className=${r.o ? 'slog-yes' : 'slog-no'}>${r.o ? t('searchLogOpened') : t('searchLogNotOpened')}</span></div>
-        ${r.res && r.res.length > 0 && html`<div className="slog-res">${r.res.filter(x => LECTURE_BY_ID[x[0]]).map(x => shortTitle(x[0]) + ' · ' + t('semMinute', { m: x[1] })).join('، ')}</div>`}
+        <button className="slog-row" onClick=${() => setOpenRow(openRow === i ? null : i)} aria-expanded=${openRow === i}>
+          <span className="slog-q" dir="auto">${r.q}</span>
+          <${Icon} name=${openRow === i ? 'chevUp' : 'chevDown'} size=${16} />
+        </button>
+        <div className="slog-meta"><span>${r.d}</span><span className=${r.o ? 'slog-yes' : 'slog-no'}>${r.o ? t('searchLogOpened') : t('searchLogNotOpened')}</span>
+          <button className="slog-copy" onClick=${() => copy(slogText(r))} aria-label=${t('searchLogCopy')} title=${t('searchLogCopy')}><${Icon} name="copy" size=${16} /></button>
+        </div>
+        ${openRow === i && html`<${SearchLogResults} row=${r} />`}
       </li>`)}
     </ul>
   </div>`;
@@ -5402,7 +5452,7 @@ function AccountPage({ returnTo }) {
           ${t(SYNC_KEY[account.status] || 'syncIdle')}
           <button className="link-btn" onClick=${() => account.sync()}>${t('syncNow')}</button>
         </p>
-        <p className="acc-line">${t('doneOf', { done: sum.done, count: sum.count })} · <${Pct} value=${sum.percent} /></p>
+        <p className="acc-line">${t('doneOf', { done: sum.done, count: lecturesText(sum.count) })} · <${Pct} value=${sum.percent} /></p>
         ${account.nick && html`<${TitleEditor} value=${titleValue} msg=${titleMsg}
           setValue=${(v) => { setTitleValue(v); setTitleMsg(null); }} onSave=${saveTitle} />`}
         ${titleDirty

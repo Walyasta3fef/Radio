@@ -26,20 +26,20 @@
 // صفحة لصاحب الموقع: صفحة البحث في الموقع نفسها، بشكلها ومشغّلها، لكن أسئلتها تذهب إلى البحث الجديد (x=1).
 // هكذا يرى هنا ما سيراه الزائر تمامًا عند فتح مفتاح NEW_SEARCH في ملف الخادم. ولا تُسجَّل أسئلة هذه الصفحة
 const API = 'https://walyastaafef-search.ka-abdullah1133.workers.dev/search';
-const T = { off: 'الترتيب الذكي: لم يعمل', none: 'لم يجد موضوعًا مناسبًا' };
+const T = { off: 'الترتيب الذكي: لم يعمل' };
 const site = document.getElementById('site'), note = document.getElementById('note');
 
-// سطر صغير في الأعلى يظهر فقط حين تكون النتائج من البحث الحالي: تعذّر البحث الجديد (مع السبب)، أو لم يجد شيئًا
-function show(nw) {
-  note.textContent = !nw || nw === 'ok' ? '' : nw === 'none' ? T.none : T.off;
-  if (nw && nw !== 'ok' && nw !== 'none') {
-    const s = document.createElement('small');
-    s.dir = 'ltr'; s.textContent = nw;
-    note.append(s);
-  }
+// سطر صغير في الأعلى يظهر فقط عند التعذّر، ومعه السبب كما جاء: تعذّر البحث الجديد فالنتائج من البحث الحالي،
+// أو تعذّر الطلب كله. وإن نجحت الإعادة الصامتة بقي سبب المرة الأولى وحده، فلا يضيع سبب العطل العابر
+function show(why, off = true) {
+  note.textContent = why && off ? T.off : '';
+  if (!why) return;
+  const el = document.createElement('small');
+  el.dir = 'ltr'; el.textContent = why;
+  note.append(el);
 }
 // متجهات سطور الفهرس تُبنى مرة واحدة لكل فهرس جديد: جزءًا جزءًا في الخلفية، ثم تُجمع
-let building = false;
+let building = false, last = { u: '', at: 0, why: '' };
 async function build(of) {
   if (building) return;
   building = true;
@@ -56,11 +56,16 @@ site.addEventListener('load', () => {
   w.fetch = (input, init) => {
     const u = String((input && input.url) || input);
     if (!u.startsWith(API + '?')) return real(input, init);
-    show('');
+    if (last.u !== u || Date.now() - last.at > 30000) { last = { u, at: 0, why: '' }; show(''); }
+    const failed = (why) => { last = { u, at: Date.now(), why }; show(why); };
     return real(u + '&x=1', init).then(r => {
-      r.clone().json().then(j => { show(j.nw); if (j.nw === 'lines' && j.of) build(j.of); }).catch(() => {});
+      r.clone().json().catch(() => ({})).then(j => {
+        if (!r.ok) return failed(r.status + ' ' + (j.detail || j.error || ''));
+        if (j.nw && j.nw !== 'ok' && j.nw !== 'none') show(j.nw); else show(last.why, false);
+        if (j.nw === 'lines' && j.of) build(j.of);
+      });
       return r;
-    });
+    }, e => { failed(e.name + ': ' + e.message); throw e; });
   };
   site.style.visibility = 'visible';
 });

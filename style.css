@@ -1699,6 +1699,9 @@ button:active:not(:disabled) { scale: var(--press, .95); }
 .sem-off { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.7; color: var(--muted); background: var(--surface); border: 1px solid var(--line);
   border-radius: 12px; padding: 9px 12px; margin-bottom: 10px; }
 .sem-off svg { flex-shrink: 0; margin-top: 3px; color: var(--faint); }
+.sem-failed { align-items: center; flex-wrap: wrap; }
+.sem-failed svg { margin-top: 0; }
+.sem-failed span { flex: 1; }
 /* النص كاملًا على الشاشات الصغيرة، دون قطع */
 .home-search span { line-height: 1.5; }
 @media (max-width: 380px) {
@@ -1861,3 +1864,14 @@ button:active:not(:disabled) { scale: var(--press, .95); }
 .lec-tabs .c-text { font-size: 13.5px; line-height: 1.75; }
 .c-item { border-radius: 12px; }
 .done-list .core-group { margin-bottom: 8px; }
+
+/* سجل أسئلة البحث: السؤال يفتح نتائجه، ونسخ */
+.slog-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; width: 100%; min-height: 32px; padding: 0; background: none; border: 0; color: var(--text); font: inherit; text-align: start; cursor: pointer; }
+.slog-row svg { flex: none; margin-top: 5px; color: var(--muted); }
+.slog-meta { align-items: center; }
+.slog-copy { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 36px; margin-inline-start: auto; background: none; border: 0; color: var(--muted); cursor: pointer; }
+.slog-copy-all { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; }
+.slog-open { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.slog-hit { display: block; width: 100%; padding: 9px 11px; background: var(--sunken); border: 1px solid var(--line-2); border-radius: 10px; color: var(--text); font: inherit; font-size: 13px; line-height: 1.7; text-align: start; cursor: pointer; }
+.slog-min { display: block; font-size: 12px; color: var(--course); }
+.slog-say { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; font-size: 12.5px; color: var(--muted); }
