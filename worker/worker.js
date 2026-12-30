@@ -37,7 +37,11 @@ const NEW_SEARCH = true;
 // ===== مفتاح الجمل العامية للزوار: false سطور الفهرس بالفصحى وحدها، true الفصحى والعامية معًا =====
 // صفحة الاختبار (x=1) تستعمل الجمل العامية دائمًا، مهما كان هذا المفتاح
 const SPOKEN = false;
-const NEW_DAY_MAX = 150;     // أسئلة الزوار في البحث الجديد كل يوم (بتوقيت UTC)، وما بعدها بالبحث الحالي
+// البحث بالمعنى بالفصحى والدرجات (plainSearch) للزوار: true يفتحه، وfalse يعيد البحث الذي قبله كما كان
+const PLAIN = true;
+const PLAIN_DAY_MAX = 70;    // أسئلة الزوار به كل يوم، وما بعدها بالبحث الذي قبله
+const PLAIN_LATE = 4500;     // إن تعذّر بعد هذه المدة فلا وقت لنموذج آخر قبل مهلة الموقع (15 ثانية)
+const NEW_DAY_MAX = PLAIN ? 50 : 150;     // أسئلة الزوار في البحث الجديد كل يوم (بتوقيت UTC)، وما بعدها بالبحث الحالي
 const TEST_DAY_MAX = 40;     // أسئلة صفحة الاختبار كل يوم، ولها عدّاد مستقل
 const NEW_TIMEOUT = 8000;    // مهلة النموذج في البحث الجديد، ثم يعمل البحث الحالي قبل أن تنتهي مهلة الموقع
 const RERANK_CAP = NEW_SEARCH ? 250 : RERANK_DAY_MAX;  // سؤال البحث الجديد يستهلك ضعف الحالي، فيقل العدد الكلي ليكفي الرصيد المجاني
@@ -277,10 +281,10 @@ async function handleSearch(req, env, ctx) {
   if (building) return handleBuild(req, env, url.searchParams.get('b'));
   const look = test ? url.searchParams.get('look') : null;
   if (['1', '2', '3', '4', '5'].includes(look)) return handleLook(req, env, q, look);
-  let nw = '';
+  let nw = '', late = false;
   if (test || NEW_SEARCH) {
     const a = await newSearch(env, q, test);
-    nw = a.why;
+    nw = a.why; late = !!a.late;
     if (a.r.length || a.why === 'none') {
       const lg = env.LOG && !test ? randomId() : null;
       if (!test && mem.rrDay && mem.rrDay.d === today()) mem.rrDay.n++;
@@ -326,7 +330,8 @@ async function handleSearch(req, env, ctx) {
 
   // إعادة الترتيب بنموذج لغوي يقرأ السؤال والمرشحين؛ وإن تعذّر (أو نفدت الحصة المجانية) يبقى ترتيب المتجهات
   let order = null, why = 'few';
-  if (await rerankCapped(env)) why = 'cap';
+  if (late) why = 'late';
+  else if (await rerankCapped(env)) why = 'cap';
   else {
     try { const rk = await rerank(env, q, cands); order = rk.order; why = rk.why; }
     catch (e) { order = null; why = 'error: ' + String((e && e.message) || e).slice(0, 160); }
@@ -654,8 +659,9 @@ async function pickPlaces(env, q, list, note) {
 }
 
 // عدد الأسئلة اليوم: في الذاكرة وفي KV معًا، فلا يتجاوز الحد كثيرًا إن تبدّل الخادم
-async function newCapped(env, test, claude) {
-  const key = (claude ? 'x1:c:' : test ? 'x1:t:' : 'x1:v:') + today(), max = claude ? CLAUDE_DAY_MAX : test ? TEST_DAY_MAX : NEW_DAY_MAX;
+async function newCapped(env, test, claude, plain) {
+  const key = (claude ? 'x1:c:' : test ? 'x1:t:' : plain ? 'x1:p:' : 'x1:v:') + today();
+  const max = claude ? CLAUDE_DAY_MAX : test ? TEST_DAY_MAX : plain ? PLAIN_DAY_MAX : NEW_DAY_MAX;
   if (!mem.count) mem.count = new Map();
   const n = Math.max(mem.count.get(key) || 0, Number(await env.INDEX.get(key).catch(() => 0)) || 0);
   if (n >= max) return true;
@@ -703,7 +709,7 @@ async function placeClips(env, items) {
 
 // يعيد { r, why }. القائمة الفارغة مع why = none جواب: لا شيء يناسب. ومع غيرها تعذّر، فيكمل البحث الحالي
 // ===== الحل المجاني: معنى كلام الزائر بالفصحى قبل البحث، ودرجة لكل موضع بدل ترتيب الأرقام =====
-// لصفحة الاختبار وحدها، ولا يمر به سؤال زائر
+// للزوار بالمفتاح PLAIN، ولصفحة الاختبار دائمًا
 const PLAIN_LIST = 80;        // عدد المواضع التي يقرؤها النموذج: أكثر لأن مصادر الترشيح أكثر
 const PLAIN_MEANS = 3;
 const PLAIN_TIMEOUT = 4000;   // مهلة كتابة المعنى
@@ -849,6 +855,16 @@ async function newSearch(env, q, test) {
     }
     const lines = await loadLines(env, false);
     if (!lines || lines.dim !== mem.meta.dim) return { r: [], why: 'lines' };
+    if (PLAIN && !(await newCapped(env, false, false, true))) {
+      const at = Date.now();
+      try {
+        const got = await plainSearch(env, q, lines, null);
+        return { r: await placeClips(env, got), why: got.length ? 'ok' : 'none' };
+      } catch (e) {
+        // تعذّر مبكرًا: يكمل البحث الذي قبله. وإن تأخر فالنتائج بلا نموذج، فلا يطول انتظار الزائر
+        if (Date.now() - at > PLAIN_LATE) return { r: [], why: 'late', late: true };
+      }
+    }
     // الجمل العامية لصفحة الاختبار دائمًا، وللزوار بمفتاح SPOKEN. إن لم تكن جاهزة: صفحة الاختبار تقول ذلك وتبنيها،
     // والزائر يكمل بسطور الفصحى وحدها
     const spoken = test || SPOKEN ? await loadSpoken(env, false) : null;
