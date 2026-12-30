@@ -274,6 +274,8 @@ async function handleSearch(req, env, ctx) {
   // إن تعذّر أو بلغ حد اليوم، يكمل البحث الحالي بعده كالمعتاد. وإن لم يجد ما يناسب فالجواب قائمة فارغة وnone
   const test = url.searchParams.get('x') === '1';
   if (building) return handleBuild(req, env, url.searchParams.get('b'));
+  const look = test ? url.searchParams.get('look') : null;
+  if (look === '1' || look === '2') return handleLook(req, env, q, look);
   let nw = '';
   if (test || NEW_SEARCH) {
     const a = await newSearch(env, q, test);
@@ -549,10 +551,11 @@ function topRows(scores, k) {
 // القائمة القصيرة: سطر من الفهرس ثم دقيقة من الكلام بالتناوب، حتى NEW_LIST.
 // أقرب POOL دقيقة هي نفسها مرشحو البحث الحالي، فتدخل كلها ومعها أقرب جملها إلى السؤال.
 // الدقيقة التي يغطيها موضع موجود تضيف إليه جملتها ولا تتكرر، والتي لها سطر في الفهرس تدخل بأقرب سطورها إلى السؤال
-async function shortlist(env, qv, lines, spoken) {
+async function shortlist(env, qv, lines, spoken, note) {
   const ids = mem.meta.ids;
   const ls = scoreRows(qv, lines.vec, lines.sc, TOC.length), ms = scoreRows(qv, mem.vec, mem.meta.sc, ids.length);
   if (spoken) raiseBySpoken(ls, qv, spoken);
+  if (note) note.top = topRows(ls, 200);
   const topL = topRows(ls, NEW_POOL);
   const topM = topRows(ms, NEW_POOL + 8).map(r => ids[r]).filter(([l, m]) => !(NOT_COACH[l] || []).includes(m)).slice(0, NEW_POOL);
 
@@ -619,7 +622,7 @@ const newMessages = (q, list) => {
   ];
 };
 // المواضع التي اختارها النموذج بترتيبها. قائمة فارغة: لا يناسب شيء. ويرمي خطأ إن لم يُفهم الجواب
-async function pickPlaces(env, q, list) {
+async function pickPlaces(env, q, list, note) {
   const ask = env.AI.run(RERANK_MODEL, {
     messages: newMessages(q, list),
     max_completion_tokens: 100, temperature: 0, seed: RERANK_SEED, chat_template_kwargs: { enable_thinking: false },
@@ -628,6 +631,7 @@ async function pickPlaces(env, q, list) {
   const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error('timeout')), NEW_TIMEOUT); });
   const raw = await Promise.race([ask, late]).finally(() => clearTimeout(timer));
   const txt = replyOf(raw);
+  if (note) note.raw = txt;
   const got = { A: [], B: [], C: [], '': [] };
   let k = '', nums = 0;
   for (const [x] of txt.matchAll(/(?<![A-Za-z])[ABC](?![A-Za-z])|\d+/g)) {
@@ -690,6 +694,26 @@ async function placeClips(env, items) {
 }
 
 // يعيد { r, why }. القائمة الفارغة مع why = none جواب: لا شيء يناسب. ومع غيرها تعذّر، فيكمل البحث الحالي
+// ===== الكشف: للمراجعة فقط، ولا يستعمله الموقع ولا صفحة الاختبار =====
+// ‎/search?x=1&look=1&q=...‎ يعيد القائمة القصيرة كما قرأها النموذج وجوابه عليها. look=2 بسطور الفصحى وحدها كما عند الزوار
+// يمر بالخطوات نفسها التي يمر بها البحث، ويُحسب من حد صفحة الاختبار
+async function handleLook(req, env, q, mode) {
+  const note = {};
+  try {
+    const lines = await loadLines(env, false), spoken = mode === '1' ? await loadSpoken(env, false) : null;
+    if (!lines || lines.dim !== mem.meta.dim || (mode === '1' && (!spoken || spoken.dim !== lines.dim))) return json(req, { error: 'lines' }, 503);
+    if (await newCapped(env, true)) return json(req, { error: 'cap' }, 429);
+    const [qv] = await embed(env, [q]);
+    const list = await shortlist(env, qv, lines, spoken, note);
+    note.list = list.map((x, i) => `${i + 1} ${x.l}:${x.s}-${x.e} ${x.t || x.p}`);
+    const all = await pickPlaces(env, q, list, note);
+    note.pick = all.map(x => list.indexOf(x) + 1);
+  } catch (e) {
+    note.error = String((e && e.message) || e).slice(0, 160);
+  }
+  if (note.top) note.top = note.top.map(i => `${TOC[i][0]}:${TOC[i][1]}`).join(' ');
+  return json(req, Object.assign({ q, mode }, note));
+}
 async function newSearch(env, q, test) {
   try {
     const lines = await loadLines(env, false);
