@@ -34,7 +34,7 @@ const RERANK_DAY_MAX = 300;  // الترتيب الذكي يستهلك أغلب 
 // ===== مفتاح البحث الجديد للزوار: false البحث الحالي، true البحث الجديد =====
 const NEW_SEARCH = true;
 const NEW_DAY_MAX = 150;     // أسئلة الزوار في البحث الجديد كل يوم (بتوقيت UTC)، وما بعدها بالبحث الحالي
-const TEST_DAY_MAX = 100;    // أسئلة صفحة الاختبار كل يوم، ولها عدّاد مستقل
+const TEST_DAY_MAX = 40;     // أسئلة صفحة الاختبار كل يوم، ولها عدّاد مستقل
 const NEW_TIMEOUT = 8000;    // مهلة النموذج في البحث الجديد، ثم يعمل البحث الحالي قبل أن تنتهي مهلة الموقع
 const RERANK_CAP = NEW_SEARCH ? 250 : RERANK_DAY_MAX;  // سؤال البحث الجديد يستهلك ضعف الحالي، فيقل العدد الكلي ليكفي الرصيد المجاني
 const LOG_DAYS = 90;         // سجل أسئلة البحث: يُمسح ما مضى عليه أكثر من 90 يومًا
@@ -266,18 +266,18 @@ async function handleSearch(req, env, ctx) {
   const meta = await loadIndex(env);
   if (!meta) return json(req, { error: 'no-index' }, 503);
   // البحث الجديد: للزوار إن كان المفتاح NEW_SEARCH مفتوحًا، ولصفحة الاختبار (x=1) دائمًا.
-  // إن تعذّر أو لم يجد شيئًا أو بلغ حد اليوم، يكمل البحث الحالي بعده كالمعتاد
+  // إن تعذّر أو بلغ حد اليوم، يكمل البحث الحالي بعده كالمعتاد. وإن لم يجد ما يناسب فالجواب قائمة فارغة وnone
   const test = url.searchParams.get('x') === '1';
   if (test && url.searchParams.has('b')) return handleBuild(req, env, url.searchParams.get('b'));
   let nw = '';
   if (test || NEW_SEARCH) {
     const a = await newSearch(env, q, test);
     nw = a.why;
-    if (a.r.length) {
+    if (a.r.length || a.why === 'none') {
       const lg = env.LOG && !test ? randomId() : null;
       if (!test && mem.rrDay && mem.rrDay.d === today()) mem.rrDay.n++;
       if (lg) waitLater(ctx, logSearch(env, lg, q, a.r, true));
-      return json(req, Object.assign({ r: a.r, rr: true, rrw: 'ok', lg }, test ? { nw } : {}));
+      return json(req, Object.assign({ r: a.r, rr: true, rrw: a.why, lg }, a.r.length ? {} : { none: true }, test ? { nw } : {}));
     }
   }
   const [qv] = await embed(env, [q]);
@@ -603,7 +603,7 @@ async function placeClips(env, items) {
   return res;
 }
 
-// يعيد { r, why }: قائمة فارغة تعني أن البحث الحالي يكمل، وwhy سبب قصير لصفحة الاختبار
+// يعيد { r, why }. القائمة الفارغة مع why = none جواب: لا شيء يناسب. ومع غيرها تعذّر، فيكمل البحث الحالي
 async function newSearch(env, q, test) {
   try {
     const lines = await loadLines(env, false);
