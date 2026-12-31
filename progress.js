@@ -9,6 +9,7 @@ const PROGRESS_KEY = 'afaf_progress_v1';
 const DEVICE_KEY = 'afaf_device';
 const SLOT_SECONDS = 5;
 const DONE_RATIO = 0.95;
+const END_SECONDS = 10;       // التوقف في آخر هذه الثواني يُعدّ وصولًا إلى نهاية اللقاء
 
 // معرّف عشوائي لهذا المتصفح، لجمع وقت الاستماع من الأجهزة المختلفة دون تكرار
 const DEVICE_ID = (() => {
@@ -153,7 +154,7 @@ const progress = (() => {
     const b = Math.min(total - 1, Math.floor(to / SLOT_SECONDS));
     let changed = false;
     const z = (how || e.z) ? zbits(id) : null;
-    // بعد الإكمال الأول: الاستماع يُحسب في المرة التالية، فإذا بلغ 95% زاد عدد مرات الإكمال.
+    // بعد الإكمال الأول: الاستماع يُحسب في المرة التالية. والإكمال نفسه لا يقع هنا بل عند نهاية اللقاء (complete).
     // والجزء الذي لم يُسمع قط يكمّل السماع الأول ولا يُعدّ في التالي (فآخر اللقاء لا يبدأ سماعًا ثانيًا)
     const rb = e.d ? rbits(id) : null;
     const rt = e.d && e.rt ? rtbits(id) : null;
@@ -173,26 +174,53 @@ const progress = (() => {
     else if (freshSlot[id] !== b) delete freshSlot[id];
     if (z) e.z = encodeZ(z);
     if (rtChanged) e.rt = encodeZ(rt);
-    if (changed) {
-      e.h = encode(arr);
-      if (!e.d && e.c / total >= DONE_RATIO) { e.d = 1; e.da = dayKey(); e.k = 1; }
-    }
-    if (rbChanged) {
-      if (e.rc / total >= DONE_RATIO) {
-        // ما لم يُسمع في هذه المرة يكمّلها إذا سُمع، ولا يبدأ المرة التالية
-        const tail = new Uint8Array(rb.length);
-        for (let i = 0; i < total; i++) if (!(rb[i >> 3] & (1 << (i & 7)))) tail[i >> 3] |= 1 << (i & 7);
-        rtCache[id] = tail; e.rt = encodeZ(tail);
-        e.k = Math.min(99, (e.k || 1) + 1); rb.fill(0); e.rc = 0; e.rb = '';
-        freshSlot[id] = b;
-      }
-      else e.rb = encode(rb);
-    }
-    if (changed || rbChanged || rtChanged) updateLevels();
+    if (changed) e.h = encode(arr);
+    if (rbChanged) e.rb = encode(rb);
     const day = dayKey();
     if (!state.days.includes(day)) state.days.push(day);
     touch();
     notifySoon();
+  }
+
+  // إكمال اللقاء: يقع عند الوصول إلى نهايته فقط، وبشرط سماع 95% منه في المرة الحالية.
+  // from: الموضع الذي وصل إليه؛ وما بعده إلى النهاية من بقية هذه المرة، فلا يبدأ سماعه المرة التالية
+  function complete(id, from) {
+    const e = state.lectures[id];
+    if (!e || !LECTURE_BY_ID[id]) return false;
+    const total = slotsOf(id);
+    if ((e.d ? (e.rc || 0) : e.c) / total < DONE_RATIO) return false;
+    const heard = e.d ? rbits(id) : null;
+    const rest = new Uint8Array(Math.ceil(total / 8));
+    for (let i = 0; i < total; i++) {
+      const byte = i >> 3, mask = 1 << (i & 7);
+      if (i * SLOT_SECONDS >= from || (heard && !(heard[byte] & mask))) rest[byte] |= mask;
+    }
+    if (e.d) { e.k = Math.min(99, (e.k || 1) + 1); heard.fill(0); e.rc = 0; e.rb = ''; }
+    else { e.d = 1; e.da = dayKey(); e.k = 1; }
+    rtCache[id] = rest; e.rt = encodeZ(rest);
+    delete freshSlot[id];
+    updateLevels();
+    touch();
+    notifyNow();
+    return true;
+  }
+  // انتهى ملف اللقاء
+  const reachedEnd = (id) => complete(id, Infinity);
+  // توقف في آخر ثواني اللقاء
+  function stoppedAt(id, sec) {
+    return !!LECTURE_BY_ID[id] && sec >= LECTURE_BY_ID[id].normal - END_SECONDS && complete(id, sec);
+  }
+  // ترك اللقاء إلى غيره: يكتمل إن لم يبق بعد موضعه شيء لم يُسمع (كمن عاد إلى جزء فاته في الوسط فسمعه)
+  function settle(id) {
+    const e = state.lectures[id];
+    if (!e || !LECTURE_BY_ID[id] || !activeCount(id)) return false;
+    const end = LECTURE_BY_ID[id].normal - END_SECONDS;
+    const arr = activeBits(id);
+    // الموضع صفر بعد انتهاء اللقاء: يكفي أن آخره مسموع
+    for (let i = Math.floor((e.p || end - SLOT_SECONDS) / SLOT_SECONDS); (i + 1) * SLOT_SECONDS <= end; i++) {
+      if (!(arr[i >> 3] & (1 << (i & 7)))) return false;
+    }
+    return complete(id, Infinity);
   }
 
   // وقت الاستماع الفعلي من أي مصدر (c كورس، n راديو عادي، f راديو سريع)، والتكرار يُحتسب
@@ -264,6 +292,7 @@ const progress = (() => {
   // يُستدعى من الكورس فقط، فيحدد آخر لقاء فُتح منه
   function setPosition(id, sec) {
     if (!LECTURE_BY_ID[id]) return;
+    if (state.last && state.last !== id) settle(state.last);
     const e = entry(id);
     e.p = Math.max(0, Math.floor(sec));
     e.t = Date.now();
@@ -378,18 +407,19 @@ const progress = (() => {
   // عدد مرات إكمال الكورس كله فعلًا (بلا حد أعلى)؛ ولا يقل عن المرتبة المحفوظة إذا أُضيف لقاء جديد
   const courseTimes = () => Math.max(state.lvl || 0, COURSE_ORDER.length ? Math.min(...COURSE_ORDER.map(rounds)) : 0);
 
-  // موضع إكمال الجولة الحالية للقاء مكتمل: موضع التوقف إن كان في جزء لم يُسمع في هذه الجولة،
-  // وإلا أول جزء لم يُسمع فيها (الفجوات القصيرة تُعدّ مسموعة)، ومن البداية إن كانت الجولة جديدة
-  function roundResume(id) {
-    if (!isDone(id)) return position(id);
-    const e = state.lectures[id];
-    if (!e.rc) return 0;
-    const arr = rbits(id);
+  // من أين يبدأ «أكمل من حيث توقفت» والانتقال التلقائي: من موضع التوقف إن سُمع نصف ما قبله على الأقل
+  // في المرة الحالية، وإلا فالموضع من مقطع سُمع وحده (كنتيجة بحث)، فيبدأ من أول جزء لم يُسمع
+  // (الفجوات القصيرة تُعدّ مسموعة)، ومن البداية إن لم يُسمع شيء
+  function startAt(id) {
+    if (!LECTURE_BY_ID[id] || !activeCount(id)) return 0;
+    const arr = activeBits(id);
     const total = slotsOf(id);
     const on = (i) => !!(arr[i >> 3] & (1 << (i & 7)));
     const p = position(id);
-    const ps = Math.floor(p / SLOT_SECONDS);
-    if (p > 0 && ps < total && !on(ps)) return p;
+    const ps = Math.min(total, Math.floor(p / SLOT_SECONDS));
+    let before = 0;
+    for (let i = 0; i < ps; i++) if (on(i)) before++;
+    if (p > 0 && before >= ps / 2) return p;
     let i = 0;
     while (i < total) {
       if (on(i)) { i++; continue; }
@@ -462,7 +492,7 @@ const progress = (() => {
 
   // اللقاء الذي يكمل منه في الكورس: آخر لقاء فتحه من الكورس ولم يكتمل،
   // وإلا أول لقاء غير مكتمل بالترتيب. الاستماع من الراديو لا يغيّره
-  // لقاء توقف المستمع في وسطه ولم يصل إلى آخره (آخر دقيقة)، ولو حُسب مكتملًا عند 95%
+  // لقاء توقف المستمع في وسطه ولم يصل إلى آخره (آخر دقيقة)، ولو كان مكتملًا من مرة سابقة
   function midListen(id) {
     const l = LECTURE_BY_ID[id];
     if (!l) return false;
@@ -490,6 +520,7 @@ const progress = (() => {
   function merge(remote) {
     remote = remote && migrateRemote(remote);
     if (!remote) return;
+    const joined = [];         // لقاءات لم تكتمل، وقد يكتمل سماعها بجمع الجهازين
     const incoming = Object.assign({}, remote.other || {}, remote.lectures || {});
     Object.entries(incoming).forEach(([id, r]) => {
       if (!r || typeof r !== 'object') return;
@@ -528,12 +559,13 @@ const progress = (() => {
       for (let i = 0; i < mine.length; i++) mine[i] |= theirs[i];
       e.h = encode(mine);
       e.c = popcount(mine);
-      e.d = e.d || r.d || (e.c / slotsOf(id) >= DONE_RATIO) ? 1 : 0;
+      e.d = e.d || r.d ? 1 : 0;
       if (r.da && (!e.da || r.da < e.da)) e.da = r.da;
       if (e.d && !e.da) e.da = dayKey();
       if (e.d && !e.k) e.k = 1;
       if ((r.t || 0) > (e.t || 0)) { e.p = r.p || 0; e.t = r.t; }
       if ((r.ft || 0) > (e.ft || 0)) { e.fp = r.fp || 0; e.ft = r.ft; }
+      if (!e.d) joined.push(id);
     });
     Object.entries(remote.sec || {}).forEach(([dev, s]) => {
       if (typeof s === 'number') state.sec[dev] = Math.max(state.sec[dev] || 0, s);
@@ -563,6 +595,8 @@ const progress = (() => {
     ['lvl', 'core', 'cg'].forEach(k => { if (typeof remote[k] === 'number' && remote[k] > (state[k] == null ? -1 : state[k])) state[k] = remote[k]; });
     if (validTyped(remote.cr) > codeTypedAt()) state.cr = remote.cr;
     if ((remote.lastAt || 0) > (state.lastAt || 0)) { state.last = remote.last; state.lastAt = remote.lastAt; }
+    // اللقاء الجاري لا يكتمل بالمزامنة، بل حين يصل المستمع إلى نهايته
+    joined.forEach(id => { if (id !== state.last) settle(id); });
     cleanZ();
     updateLevels();
     touch();
@@ -619,6 +653,8 @@ const progress = (() => {
     });
   })();
 
+  // أُغلق الموقع في آخر ثواني اللقاء
+  if (state.last && state.lectures[state.last]) stoppedAt(state.last, state.lectures[state.last].p || 0);
   updateLevels();
   if (dirty) save();
 
@@ -628,7 +664,7 @@ const progress = (() => {
 
   return {
     tzInfo, tzSave, tzWatched,
-    MAX_LEVEL, record, addTime, doneSkipped, rounds, level, courseTimes, roundPct, roundSegments, roundResume, lap, midListen, congratsSeen, setCongratsSeen, codeTypedAt, setCodeTyped, stats, nextUnheard, seenAt, markSeen, legacySeconds, setPosition, position, setFastPosition, fastPosition, percent, segments, isDone, summary, continueId, hasAny, lastId,
+    MAX_LEVEL, record, addTime, doneSkipped, rounds, level, courseTimes, roundPct, roundSegments, startAt, reachedEnd, stoppedAt, lap, midListen, congratsSeen, setCongratsSeen, codeTypedAt, setCodeTyped, stats, nextUnheard, seenAt, markSeen, legacySeconds, setPosition, position, setFastPosition, fastPosition, percent, segments, isDone, summary, continueId, hasAny, lastId,
     merge, exportState, exportSummary, reset, subscribe, save,
     get rev() { return rev; },
   };

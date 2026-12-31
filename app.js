@@ -934,6 +934,9 @@ function usePlayer(volume) {
       if (s && radioKey(s) === loadedKeyRef.current) audio.currentTime = s.position;
     };
     const onEnded = () => {
+      // وصل إلى نهاية اللقاء: هنا يُحسب مكتملًا
+      const heardId = trackedId();
+      if (heardId) progress.reachedEnd(heardId);
       if (!wantPlayRef.current) return;
       if (modeRef.current === 'lecture') {
         // انتهى اللقاء: ننتقل تلقائيًا إلى اللقاء التالي في الكورس
@@ -944,6 +947,7 @@ function usePlayer(volume) {
         progress.save();
         const next = lectureNext(id, v);
         if (next) {
+          if (v === 'normal') progress.setPosition(next, progress.startAt(next));
           playLecture(next, v);
           if (location.hash === lectureHash(id, v)) go(lectureHash(next, v));
         } else {
@@ -965,6 +969,9 @@ function usePlayer(volume) {
     // إيقاف من النظام (مكالمة، تطبيق آخر، شاشة القفل) يُحترم ولا يُستأنف تلقائيًا
     const onPause = () => {
       clearTimeout(stallRef.current.timer); stallRef.current.at = 0;
+      // التوقف في آخر ثواني اللقاء يُعدّ وصولًا إلى نهايته
+      const heardId = trackedId();
+      if (heardId && !audio.ended && !audio.seeking) progress.stoppedAt(heardId, audio.currentTime);
       if (!wantPlayRef.current || audio.ended) return;
       if (Date.now() - lastAttemptRef.current < 1500) return;
       if (statusRef.current === 'offline') return;
@@ -1858,16 +1865,13 @@ function MaxFace() {
 // لون الجولة هو معدن المرتبة التي تقرّب إليها
 // =====================
 const lapName = (n) => t('lapName', { o: t('ordinals').split('|')[n - 1] || String(n) });
-// «تابع»: اللقاء المكتمل يُكمَل من أول جزء لم يُسمع في جولته الحالية، وغيره من موضع التوقف
 // العنوان الكامل يبقى في صفحة اللقاء
 const listTitle = (id) => LECTURE_BY_ID[id].title.replace(/^الكورس الأساسي لقاء\s*(\d+)\s*[,،]?\s*/, (m, n) => t('coreShort', { n }) + ' ');
 function playContinue(player, id) {
-  // من توقف في وسط لقاء يكمل من موضعه؛ ومن أنهاه يبدأ من أول جزء لم يسمعه في سماعه الحالي
-  if (progress.isDone(id) && !progress.midListen(id)) {
-    const at = progress.roundResume(id);
-    const mine = player.mode === 'lecture' && player.lectureId === id && player.variant === 'normal';
-    if (mine) player.seekLecture(id, at); else progress.setPosition(id, at);
-  }
+  // اللقاء الموقوف في الشريط يكمل من مكانه، وغيره من موضع البدء (progress.startAt)
+  const mine = player.mode === 'lecture' && player.lectureId === id && player.variant === 'normal';
+  if (!mine) progress.setPosition(id, progress.startAt(id));
+  else if (!progress.position(id)) player.seekLecture(id, progress.startAt(id));
   player.playLecture(id);
 }
 // حلقة اللقاء المكتمل: في وسطها علامة الإكمال أو عدد مراته بمعدن مرتبته،
@@ -2567,6 +2571,12 @@ function SilAskModal({ onStay, onGo }) {
 // الوقت الباقي من اللقاء بالثواني: إن كان «حذف السكتات» يعمل تُطرح السكتات التي ستُقفز
 const timeLeft = (player, id, pos, dur) => (player.mode === 'lecture' && player.lectureId === id && player.variant === 'normal'
   && player.skipSil && silences.ready(id) ? silences.speechLeft(id, pos, dur) : Math.max(0, dur - pos));
+// الباقي من لقاء «تابع»: إن كان سيعمل بحذف السكتات (الاختيار محفوظ) يُحسب الكلام وحده ولو لم يبدأ بعد
+const contTimeLeft = (player, id, pos, dur) => {
+  const inPlayer = player.mode === 'lecture' && player.lectureId === id && player.variant === 'normal';
+  return !inPlayer && silPref.on() && !silenceLocked(id) && silences.ready(id)
+    ? silences.speechLeft(id, pos, dur) : timeLeft(player, id, pos, dur);
+};
 // حالة «حذف السكتات» للقاء: متاح (له ملف ولم يُقفل)، وجاهز، ويعمل الآن
 function useSil(player, id) {
   useSilencesVersion();
@@ -2592,9 +2602,10 @@ function ContinueCard({ player }) {
   // بعد إكمال الكورس: التقدّم والوقت الباقي من جولة اللقاء الحالية
   const lap = progress.isDone(id) && !progress.midListen(id) ? progress.lap() : null;
   const rp = lap ? progress.roundPct(id) : 0;
-  const pos = lap ? Math.round(dur * rp / 100) : Math.min(dur, progress.position(id) || 0);
+  const inBar = player.mode === 'lecture' && player.lectureId === id && player.variant === 'normal';
+  const pos = Math.min(dur, inBar ? progress.position(id) : progress.startAt(id));
   const pct = lap ? rp : dur ? Math.round(pos / dur * 100) : 0;
-  const left = Math.max(1, Math.round(timeLeft(player, id, pos, dur) / 60));
+  const left = Math.max(1, Math.round(contTimeLeft(player, id, pos, dur) / 60));
   const mine = player.mode === 'lecture' && player.lectureId === id;
   const active = mine && player.isPlaying;
   const sil = useSil(player, id);
@@ -3408,6 +3419,7 @@ function CoursePage({ player, users }) {
   const sum = progress.summary();
   const lap = progress.lap();          // بعد إكمال الكورس: الجولة الحالية بدل الجولة الأولى
   const contId = progress.continueId();
+  useSil(player, contId);             // مواضع السكتات للقاء الزر الأخضر، لحساب دقائقه الباقية
   const counts = useCommentCounts();
   const feed = useRecentFeed(100);
   const newBy = {};
@@ -3508,15 +3520,15 @@ function CoursePage({ player, users }) {
       ${contId && !barHasCont && (() => {
         // اسم اللقاء الذي عليه الدور، وتحته «أكمل من حيث توقفت» والدقائق الباقية منه
         const dur = LECTURE_BY_ID[contId].normal || 0;
-        const rp = lap && progress.isDone(contId) ? progress.roundPct(contId) : 0;
-        const pos = rp ? Math.round(dur * rp / 100) : Math.min(dur, progress.position(contId) || 0);
-        const left = Math.max(1, Math.round(timeLeft(player, contId, pos, dur) / 60));
+        const inBar = player.mode === 'lecture' && player.lectureId === contId && player.variant === 'normal';
+        const pos = Math.min(dur, inBar ? progress.position(contId) : progress.startAt(contId));
+        const left = Math.max(1, Math.round(contTimeLeft(player, contId, pos, dur) / 60));
         const label = barOther ? t('backToOrder') : lap ? t('lapContinue', { lap: lapName(lap.n) }) : progress.hasAny() ? t('continueFrom') : t('startCourse');
         return html`<button className="cta cta-next" onClick=${continueNow}>
           <span className="cn-play" aria-hidden="true"><${Icon} name="play" size=${14} /></span>
           <span className="cn-txt">
             <b>${listTitle(contId)}</b>
-            <small>${pos > 0 ? label + ' · ' + t('minutesLeft', { n: left }) : label}</small>
+            <small>${label + ' · ' + t('minutesLeft', { n: left })}</small>
           </span>
         </button>`;
       })()}
