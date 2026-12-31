@@ -28,7 +28,8 @@ const progress = (() => {
   //   k: عدد مرات إكمال اللقاء، rb و rc: الشرائح المسموعة في المرة الحالية بعد الإكمال الأول وعددها،
   //   rt: الشرائح التي لم تُسمع في المرة السابقة عند إكمالها (5% تقريبًا)؛ سماعها يكمّل تلك المرة ولا يبدأ التالية }
   // lvl: أعلى عدد مرات أُكمل فيه الكورس كله (من 1 إلى 5) ولا ينقص بإضافة لقاء جديد،
-  // core: أكمل الأساسيات (COURSE_HEAD)، cg: آخر مرتبة عُرضت تهنئتها
+  // core: أكمل الأساسيات (COURSE_HEAD)، cg: آخر مرتبة عُرضت تهنئتها،
+  // cr: آخر وقت كُتب فيه رمز الدخول على أي جهاز (الوقت فقط دون الرمز)
   // sec: وقت الاستماع القديم قبل التقرير اليومي (لكل جهاز)، days: أيام الاستماع، last: آخر لقاء
   // daily: وقت الاستماع الفعلي لكل جهاز ولكل يوم، مع التكرار:
   //   { جهاز: { يوم: { c: الكورس، n: الراديو العادي، f: الراديو السريع، l: { لقاء: ثوانٍ } } } }
@@ -418,6 +419,11 @@ const progress = (() => {
   }
   const congratsSeen = () => (typeof state.cg === 'number' ? state.cg : -1);
   function setCongratsSeen(l) { if (l > congratsSeen()) { state.cg = l; touch(); save(); notifyNow(); } }
+  // آخر كتابة صحيحة لرمز الدخول، تُزامَن مع الحساب فلا يتكرر التذكير على كل جهاز.
+  // وقت في المستقبل (ساعة جهاز خاطئة) لا يُعتمد، حتى لا يختفي التذكير
+  const validTyped = (x) => (typeof x === 'number' && x > 0 && x <= Date.now() + 3600000 ? x : 0);
+  const codeTypedAt = () => validTyped(state.cr);
+  function setCodeTyped() { state.cr = Date.now(); touch(); save(); notifyNow(); }
   // نسبة اللقاء المكتمل التي سُمعت بحذف السكتات فقط، إن بلغت ربعه فأكثر (وإلا 0)
   const SKIPPED_MARK = 0.25;
   function doneSkipped(id) {
@@ -555,6 +561,7 @@ const progress = (() => {
     (remote.days || []).forEach(d => { if (!state.days.includes(d)) state.days.push(d); });
     state.legacyDays = Math.max(state.legacyDays || 0, remote.legacyDays || 0);
     ['lvl', 'core', 'cg'].forEach(k => { if (typeof remote[k] === 'number' && remote[k] > (state[k] == null ? -1 : state[k])) state[k] = remote[k]; });
+    if (validTyped(remote.cr) > codeTypedAt()) state.cr = remote.cr;
     if ((remote.lastAt || 0) > (state.lastAt || 0)) { state.last = remote.last; state.lastAt = remote.lastAt; }
     cleanZ();
     updateLevels();
@@ -621,7 +628,7 @@ const progress = (() => {
 
   return {
     tzInfo, tzSave, tzWatched,
-    MAX_LEVEL, record, addTime, doneSkipped, rounds, level, courseTimes, roundPct, roundSegments, roundResume, lap, midListen, congratsSeen, setCongratsSeen, stats, nextUnheard, seenAt, markSeen, legacySeconds, setPosition, position, setFastPosition, fastPosition, percent, segments, isDone, summary, continueId, hasAny, lastId,
+    MAX_LEVEL, record, addTime, doneSkipped, rounds, level, courseTimes, roundPct, roundSegments, roundResume, lap, midListen, congratsSeen, setCongratsSeen, codeTypedAt, setCodeTyped, stats, nextUnheard, seenAt, markSeen, legacySeconds, setPosition, position, setFastPosition, fastPosition, percent, segments, isDone, summary, continueId, hasAny, lastId,
     merge, exportState, exportSummary, reset, subscribe, save,
     get rev() { return rev; },
   };

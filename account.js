@@ -120,6 +120,7 @@ const account = (() => {
   let acc = storage.getJSON(ACCOUNT_KEY);   // { name, uid, nick }
   let syncStatus = acc ? 'idle' : 'none';   // none | idle | syncing | synced | error
   let lastSync = 0;
+  let fetched = false;      // وصلت بيانات الحساب مرة منذ فتح الموقع أو العودة إليه
   let pushedRev = -1;
   let pushedNotesRev = -1;
   let remoteNotes = null;   // آخر ملاحظات مشفّرة في الحساب، حتى لا يمسحها جهاز لم يكتب ملاحظات
@@ -310,6 +311,7 @@ const account = (() => {
       storage.setJSON(ACCOUNT_KEY, acc);
       const v = (await userRef(acc.uid).once('value')).val();
       if (v && v.d) progress.merge(v.d);
+      fetched = true;
       if (v && v.e) { remoteNotes = v.e; await notes.decryptMerge(acc.name, v.e); }
       await ensureNick(v);
       pushedRev = -1; pushedNotesRev = -1;
@@ -391,7 +393,7 @@ const account = (() => {
   window.addEventListener('pagehide', () => { progress.save(); push(); });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') { progress.save(); push(); }
-    else sync();
+    else { fetched = false; sync(); }
   });
   window.addEventListener('online', () => sync());
   if (acc) sync();
@@ -406,7 +408,8 @@ const account = (() => {
     get loggedIn() { return !!acc; },
     get status() { return syncStatus; },
     get lastSync() { return lastSync; },
-    create, login, logout, sync, isHidden, setHidden, subscribe, setTitle, ready,
+    get fetched() { return fetched; },
+    create, login, logout, sync, pushNow: push, isHidden, setHidden, subscribe, setTitle, ready,
   };
 })();
 

@@ -1415,10 +1415,17 @@ function NameChip({ badgeOnly } = {}) {
 
 // =====================
 // تذكير برمز الدخول كل 4 أيام: لا بريد ولا رقم هاتف، فالرمز هو المفتاح الوحيد للحساب.
+// وقت آخر كتابة يُحفظ مع التقدّم في الحساب، فكتابته على أي جهاز تؤجل التذكير على كل الأجهزة.
 // الرمز مخفي حتى يُضغط عليه (خصوصية من حوله)، والنافذة لا تُغلق إلا بكتابته صحيحًا لتثبيته في الذاكرة
 // =====================
 const CODE_REMIND_KEY = 'codeRemindAt';
 const CODE_REMIND_MS = 4 * 86400000;
+// يُكتب الوقت في الجهاز وفي الحساب، ثم يُرفع فورًا ليصل إلى بقية الأجهزة
+function codeTypedNow() {
+  storage.set(CODE_REMIND_KEY, String(Date.now()));
+  progress.setCodeTyped();
+  account.pushNow();
+}
 function CodeReminder({ route }) {
   useAccountVersion();
   useProgressVersion();
@@ -1427,20 +1434,26 @@ function CodeReminder({ route }) {
   const [typed, setTyped] = useState('');
   const [wrong, setWrong] = useState(false);
   const [shot, setShot] = useState(false);
+  const wasOpen = useRef(false);
   const code = account.loggedIn ? account.name : null;
   // يُعاد الفحص كل دقيقة، فتظهر النافذة لمن يبقي الموقع مفتوحًا أيامًا
   useEffect(() => { const id = setInterval(() => setTick(x => x + 1), 60000); return () => clearInterval(id); }, []);
   if (!code) return null;
-  const last = Number(storage.get(CODE_REMIND_KEY)) || 0;
-  if (Date.now() - last < CODE_REMIND_MS) return null;
+  const last = Math.max(Number(storage.get(CODE_REMIND_KEY)) || 0, progress.codeTypedAt());
+  if (Date.now() - last < CODE_REMIND_MS) { wasOpen.current = false; return null; }
+  // ينتظر وصول بيانات الحساب، فقد يكون الرمز كُتب على جهاز آخر. دون إنترنت يُعتمد وقت هذا الجهاز
+  // وإن كانت النافذة ظاهرة تبقى، فلا تختفي عند الخروج إلى تطبيق آخر والعودة
+  if (!wasOpen.current && !account.fetched && navigator.onLine && account.status !== 'error') return null;
   // لا تزاحم نوافذ أخرى: رسالة البداية في الرئيسية، والتهنئة، وصفحتا الحساب والإدارة
   if (route.page === 'account' || route.page === 'staff') return null;
   if (route.page === (RADIO_ENABLED ? 'home' : 'course') && storage.get(INTRO_NEVER_KEY) !== '1' && storage.get(INTRO_DAY_KEY) !== dayKey()) return null;
   if (progress.level() > progress.congratsSeen()) return null;
+  wasOpen.current = true;
   const ok = normalizeName(typed) === normalizeName(code);
   const done = () => {
     if (!ok) { setWrong(true); setTimeout(() => setWrong(false), 600); return; }
-    storage.set(CODE_REMIND_KEY, String(Date.now()));
+    wasOpen.current = false;
+    codeTypedNow();
     setTyped(''); setShown(false);
     setTick(x => x + 1);
   };
@@ -2331,7 +2344,7 @@ function SumRing({ value }) {
   </span>`;
 }
 
-// أحدث التعليقات من كل اللقاءات: أيقونة في أعلى صفحة الكورس عليها عدد الجديد، وتفتح لوحة
+// أحدث التعليقات من كل اللقاءات: أيقونة في أعلى صفحة الكورس عليها عدد الجديد، وتفتح لوحة. للمشرفين فقط
 // (اللوحة تُرسم خارج الشريط العلوي، لأن تأثير الضبابية فيه يحبس النوافذ الثابتة داخله)
 function RecentButton({ onOpen }) {
   useProgressVersion();
@@ -3370,6 +3383,7 @@ function useMiniClosed() {
 }
 
 function CoursePage({ player, users }) {
+  useStaffVersion();
   useProgressVersion();
   useOfflineVersion();
   const online = useOnline();
@@ -3444,7 +3458,7 @@ function CoursePage({ player, users }) {
   return html`<div className="page course">
     <div className="topbar">
       <div className="top-icons">
-        <${RecentButton} onOpen=${() => setRecentOpen(true)} />
+        ${staff.isStaff && html`<${RecentButton} onOpen=${() => setRecentOpen(true)} />`}
         <button className="top-cmt" onClick=${() => { searchUi.focus = true; go('#/search'); }} aria-label=${t('searchBtn')}>
           <${Icon} name="search" size=${18} />
         </button>
@@ -3493,7 +3507,7 @@ function CoursePage({ player, users }) {
 
     ${!online && html`<p className="tab-hint warn">${t('offlineOnlySaved')}</p>`}
 
-    ${recentOpen && html`<${RecentSheet} player=${player} onClose=${() => setRecentOpen(false)} />`}
+    ${recentOpen && staff.isStaff && html`<${RecentSheet} player=${player} onClose=${() => setRecentOpen(false)} />`}
 
     <ol className="lessons">
       ${doneIds.length > 0 && html`<li className=${'done-group' + (doneOpen ? ' open' : '')}>
@@ -5405,7 +5419,7 @@ function AccountPage({ returnTo }) {
     const res = tab === 'new' ? await account.create(value) : await account.login(value);
     setBusy(false);
     if (res.error) setError(res.error);
-    else { storage.set(CODE_REMIND_KEY, String(Date.now())); setValue(''); setSuccess(tab === 'new' ? 'savedAs' : 'restoredAs'); }
+    else { codeTypedNow(); setValue(''); setSuccess(tab === 'new' ? 'savedAs' : 'restoredAs'); }
   };
 
   const warn = html`<p className="name-warn">${t('nameWarning')}</p>`;
