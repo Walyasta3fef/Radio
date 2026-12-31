@@ -1659,6 +1659,23 @@ function FacebookLink() {
   </a>`;
 }
 
+// إغلاق نافذة أو قائمة مفتوحة بالضغط خارجها: الضغطة الأولى تغلقها فقط، ولا تصل إلى ما تحتها
+// (تُلتقط قبل وصولها إلى أي زر في الصفحة، ويُمنع معها التركيز على حقول الكتابة)
+function useDismiss(open, ref, close) {
+  useEffect(() => {
+    if (!open) return;
+    const guard = (e) => {
+      if (ref.current && ref.current.contains(e.target)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.type === 'click') close();
+    };
+    document.addEventListener('mousedown', guard, true);
+    document.addEventListener('click', guard, true);
+    return () => { document.removeEventListener('mousedown', guard, true); document.removeEventListener('click', guard, true); };
+  }, [open]);
+}
+
 // نافذة صغيرة تظهر عند الضغط على زر، بدل أن يشغل محتواها مساحة في الصفحة
 // يُحسب مكانها لتبقى دائمًا داخل الشاشة، وتُغلق بالضغط خارجها أو بالتمرير
 // keepOpen: الضغط داخلها لا يغلقها (لمحتوى فيه أزرار تتغير حالتها)
@@ -1668,17 +1685,15 @@ function Popover({ label, btnClass, wrapClass, button, children, keepOpen, btnPr
   const popRef = useRef(null);
   useEffect(() => {
     if (!pos) return;
-    const close = (e) => {
-      // زر داخل النافذة قد يختفي بعد الضغط عليه (تتغيّر محتوياتها)، فلا تُغلق بسببه
-      if (keepOpen && e && e.type === 'click' && popRef.current && (popRef.current.contains(e.target) || !e.target.isConnected)) return;
-      setPos(null);
-    };
+    const close = () => setPos(null);
+    // الضغط داخلها يغلقها بعد أن يعمل الزر المضغوط، إلا مع keepOpen
     const id = setTimeout(() => {
-      document.addEventListener('click', close);
+      if (!keepOpen) document.addEventListener('click', close);
       window.addEventListener('scroll', close, { passive: true });
     }, 0);
     return () => { clearTimeout(id); document.removeEventListener('click', close); window.removeEventListener('scroll', close); };
   }, [pos]);
+  useDismiss(!!pos, popRef, () => setPos(null));
   const openTip = (e) => {
     e.stopPropagation();
     if (pos) return setPos(null);
@@ -2058,13 +2073,12 @@ function CommentMenu({ c, lid, replies, reports, onEdit, onNotice }) {
   const btnRef = useRef(null);
   useEffect(() => {
     if (!open) return;
-    const outside = (e) => { if (boxRef.current && !boxRef.current.contains(e.target)) setPos(null); };
     const away = () => setPos(null);
-    document.addEventListener('click', outside);
     window.addEventListener('scroll', away, { passive: true });
     window.addEventListener('resize', away);
-    return () => { document.removeEventListener('click', outside); window.removeEventListener('scroll', away); window.removeEventListener('resize', away); };
+    return () => { window.removeEventListener('scroll', away); window.removeEventListener('resize', away); };
   }, [open]);
+  useDismiss(open, boxRef, () => setPos(null));
   // تُفتح تحت الزر، وإن لم تتسع المساحة أسفله (آخر تعليق في الصفحة) تُفتح فوقه
   const toggle = (count) => {
     if (open) return setPos(null);
@@ -2829,8 +2843,12 @@ function RadioPage({ mode, player, users }) {
 // =====================
 // صفحة الكورس
 // =====================
-// حجم الملف بالميغابايت
-const fmtSize = (bytes) => t('sizeMB', { n: bytes >= 10485760 ? Math.round(bytes / 1048576) : Math.max(0.1, Math.round(bytes / 104857.6) / 10) });
+// حجم الملف بالميجا، ومن 1024 ميجا فأكثر بالجيجا برقم عشري واحد
+const fmtSize = (bytes) => {
+  const mb = (bytes || 0) / 1048576;
+  if (Math.round(mb) >= 1024) return t('sizeGB', { n: Math.round(mb / 102.4) / 10 });
+  return t('sizeMB', { n: mb >= 10 ? Math.round(mb) : Math.max(0.1, Math.round(mb * 10) / 10) });
+};
 
 // تحميل لقاء للاستماع دون اتصال: أيقونة صغيرة تتغير بحسب الحالة،
 // والضغط عليها يفتح نافذة فيها الحجم وزر التحميل أو الإلغاء أو الحذف
