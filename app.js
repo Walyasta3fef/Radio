@@ -275,6 +275,11 @@ function parseRoute() {
   if (h === '#/path') return { page: 'path' };
   if (h === '#/feedback') return { page: 'feedback' };
   if (h === '#/search') return { page: 'search' };
+  // رابط نتائج بحث: يفتح صفحة البحث على المقاطع نفسها. يبقى في العنوان، فلا تضيع النتائج عند إعادة تحميل الصفحة
+  if (h.startsWith('#/r/')) {
+    const code = h.slice(4);
+    return resultsLink.open(code) ? { page: 'search', shared: code } : routeTo('#/search', { page: 'search' });
+  }
   if (h === '#/tz') return { page: 'tz' };
   // صفحة المشاهدة المنفصلة أُلغيت: روابطها القديمة تفتح القائمة على الكارت نفسه
   m = /^#\/tz\/v\/([\w-]+)$/.exec(h);
@@ -2921,7 +2926,7 @@ function OfflineControl({ id, variant }) {
 // =====================
 // sq: آخر نص أُرسل للبحث، sem: نتائج البحث بالمعنى له، note: سبب عرض نتائج الكلمات بدل المعنى (offline | fail)
 // full: الدقائق المفتوحة كاملة، focus: فتح الصفحة من شريط البحث فتظهر لوحة المفاتيح
-const searchUi = { q: '', open: {}, active: null, sq: '', sem: null, note: null, full: {}, focus: false, kwOpen: false };
+const searchUi = { q: '', open: {}, active: null, sq: '', sem: null, note: null, full: {}, focus: false, kwOpen: false, shared: null, sharedCode: null };
 const SEARCH_SHOWN = 2;    // نتائج كل لقاء الظاهرة قبل «عرض المزيد»
 
 const placesText = (n) => t(n === 1 ? 'searchPlacesOne' : n === 2 ? 'searchPlacesTwo' : n <= 10 ? 'searchPlacesFew' : 'searchPlacesMany', { n });
@@ -3005,6 +3010,78 @@ function copyLectureLink(lid, sec) {
   const url = location.origin + location.pathname + '#/lecture/' + lid + '?t=' + sec;
   copyText(url).then(() => flashToast(t('linkCopiedAt', { t: '\u2066' + fmtTime(sec) + '\u2069' })), () => {});
 }
+
+// رابط صفحة النتائج كما هي: #/r/<النص>.<مقطع>.<مقطع>…
+// فيه أماكن المقاطع والجمل فقط، فلا يُعاد البحث عند فتحه. والنص مُرمَّز، فلا يُقرأ في الرابط مباشرة.
+// المقطع: اللقاء-البداية-النهاية-أفضل دقيقة، ثم لكل جملة: الدقيقة_الموضع_الطول_البصمة.
+// كلام الجملة يُؤخذ من تفريغ الموقع نفسه، والبصمة تتأكد منه وتجده إن تغيّر موضعه بعد تعديل التفريغ
+const resultsLink = (() => {
+  const b36 = (n) => n.toString(36);
+  const num = (x) => (/^[0-9a-z]{1,5}$/.test(x || '') ? parseInt(x, 36) : NaN);
+  const hash = (x) => { let h = 2166136261; for (let i = 0; i < x.length; i++) h = Math.imul(h ^ x.charCodeAt(i), 16777619); return b36(h >>> 0); };
+  const enc = (x) => btoa(unescape(encodeURIComponent(x))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const dec = (x) => decodeURIComponent(escape(atob(x.replace(/-/g, '+').replace(/_/g, '/'))));
+
+  function make(q, results) {
+    const clips = results.map(r => {
+      const mins = [r.best];
+      for (let m = r.minute; m <= r.endMin; m++) if (m !== r.best) mins.push(m);
+      const qs = r.quotes.map(x => {
+        const m = x ? mins.find(n => search.minuteText(r.lid, n).includes(x)) : 0;
+        return m ? [b36(m), b36(search.minuteText(r.lid, m).indexOf(x)), b36(x.length), hash(x)].join('_') : null;
+      }).filter(Boolean);
+      return [r.lid, b36(r.minute), b36(r.endMin), b36(r.best)].concat(qs).join('-');
+    });
+    return location.origin + location.pathname + '#/r/' + enc(q) + '.' + clips.join('.');
+  }
+
+  function parse(code) {
+    try {
+      const [qx, ...rest] = code.split('.');
+      const q = dec(qx).trim().slice(0, 120);
+      const clips = rest.slice(0, 10).map(c => {
+        const [lid, a, b, d, ...qs] = c.split('-');
+        const l = LECTURE_BY_ID[lid], minute = num(a), endMin = num(b), best = num(d);
+        if (!l || !(minute >= 1) || !(endMin > minute) || endMin - minute > 60 || (minute - 1) * 60 >= l.normal || !(best >= 1)) return null;
+        return { lid, minute, endMin, best, qs: qs.slice(0, 4).map(x => x.split('_')) };
+      }).filter(Boolean);
+      return q && clips.length ? { q, clips } : null;
+    } catch (e) { return null; }
+  }
+
+  // يجهّز صفحة البحث للرابط. والرجوع إلى الرابط نفسه يُبقي الصفحة كما تركها المستخدم
+  function open(code) {
+    if (searchUi.sharedCode === code) return true;
+    const p = parse(code);
+    if (!p) return false;
+    Object.assign(searchUi, { q: p.q, dq: p.q, sq: p.q, sem: null, note: null, open: {}, full: {}, kwOpen: false, focus: false, shared: p.clips, sharedCode: code });
+    return true;
+  }
+
+  // كلام الجملة من التفريغ: في موضعه، وإلا فحيث تطابق البصمة في الدقيقة نفسها، وإلا فلا تظهر
+  function quote(lid, [m, at, len, h]) {
+    const text = search.minuteText(lid, num(m)), a = num(at), n = num(len);
+    if (!text || !(n > 0)) return null;
+    if (hash(text.substr(a, n)) === h) return text.substr(a, n);
+    for (let i = 0; i + n <= text.length; i++) if (hash(text.substr(i, n)) === h) return text.substr(i, n);
+    return null;
+  }
+  const results = (clips) => clips.map(c => ({
+    lid: c.lid, minute: c.minute, endMin: c.endMin, best: c.best, text: '',
+    quotes: c.qs.map(x => quote(c.lid, x)).filter(Boolean),
+    sec: Math.min(LECTURE_BY_ID[c.lid].normal - 1, (c.minute - 1) * 60),
+    end: Math.min(LECTURE_BY_ID[c.lid].normal, c.endMin * 60),
+  }));
+
+  // نص التفريغ يُجهَّز مع فتح صفحة البحث، فالنسخ فوري في العادة
+  function copy(q, list) {
+    search.load().then(() => {
+      if (search.state !== 'ready') return flashToast(t('searchNeedNet'));
+      return copyText(make(q, list)).then(() => flashToast(t('resultsLinkCopied')), () => {});
+    });
+  }
+  return { make, open, results, copy };
+})();
 
 // =====================
 // «استمع للكل»: تشغيل نتائج البحث بالمعنى واحدة بعد الأخرى في المشغل نفسه.
@@ -3131,6 +3208,25 @@ function SearchPage({ player }) {
     if ((!searchUi.q || searchUi.focus) && inputRef.current) inputRef.current.focus();
     searchUi.focus = false;
   }, []);
+  // رابط نتائج: تُعرض مقاطعه نفسها بعد تجهيز نص التفريغ، بلا بحث جديد
+  const [sharedBusy, setSharedBusy] = useState(!!searchUi.shared);
+  const openShared = () => {
+    const clips = searchUi.shared, id = ++reqRef.current;
+    setSharedBusy(true); setNote(null); searchUi.note = null;
+    search.load().then(() => {
+      if (id !== reqRef.current) return;
+      setSharedBusy(false);
+      if (search.state !== 'ready') { setNote('fail'); searchUi.note = 'fail'; return; }
+      const s2 = { q: searchUi.sq, results: resultsLink.results(clips), lg: null };
+      searchUi.shared = null; searchUi.sem = s2; setSem(s2);
+    });
+  };
+  useEffect(() => { if (searchUi.shared) openShared(); }, []);
+  // بحث جديد أو مسح: لم تعد الصفحة صفحة الرابط
+  const leaveShared = () => {
+    searchUi.shared = null; searchUi.sharedCode = null; setSharedBusy(false);
+    if (location.hash.startsWith('#/r/')) routeTo('#/search');
+  };
   useEffect(() => {
     searchUi.q = q;
     const id = setTimeout(() => setDq(q), 200);
@@ -3153,6 +3249,7 @@ function SearchPage({ player }) {
     text = String(text || '').trim();
     if (srNormalize(text).replace(/ /g, '').length < 2) return;
     const id = ++reqRef.current;
+    leaveShared();
     setSq(text); setFull({}); setKwOpen(false); remember({ sq: text, full: {}, kwOpen: false });
     if (navigator.onLine === false) { setSem(null); setNote('offline'); remember({ sem: null, note: 'offline' }); return; }
     setBusy(true);
@@ -3179,6 +3276,7 @@ function SearchPage({ player }) {
   };
   // زر X: يمسح النص والنتائج. والنتائج لا تُحفظ إلا في ذاكرة الصفحة، فتختفي بإغلاق الموقع أو إعادة تحميله
   const clear = () => {
+    leaveShared();
     setQ(''); setDq(''); setSq(''); setSem(null); setNote(null); setFull({}); setOpen({}); setKwOpen(false);
     Object.assign(searchUi, { q: '', dq: '', sq: '', sem: null, note: null, open: {}, full: {}, kwOpen: false });
     ++reqRef.current;
@@ -3251,17 +3349,22 @@ function SearchPage({ player }) {
   let body;
   if (!typed || waiting) {
     body = home;
+  } else if (sharedBusy) {
+    body = html`<p className="srch-state"><span className="spinner small"></span></p>`;
   } else if (busy) {
     body = html`<p className="srch-state"><span className="spinner small"></span><span>${t('semLoading')}</span></p>`;
   } else if (semOn) {
     body = html`<div className="srch-home">
       <h3 className="sem-h">${t('semHead')}</h3>
+      <div className="sem-top">
       ${qOn
         ? html`<div className="sem-queue" role="status">
             <span className="sem-queue-at"><${Icon} name="play" size=${11} />${t('semClip', { n: semQueue.i + 1, total: semQueue.clips.length })}</span>
             <button className="sem-next" onClick=${() => semQueue.next(player)} aria-label=${t('semNext')} title=${t('semNext')}><${Icon} name="toLeft" size=${17} /></button>
           </div>`
         : html`<button className="sem-all" onClick=${playAll}><${Icon} name="play" size=${12} />${t('semAll')}</button>`}
+        <button className="sem-link" onClick=${() => resultsLink.copy(sem.q, sem.results)} aria-label=${t('resultsLinkCopy')} title=${t('resultsLinkCopy')}><${Icon} name="link" size=${17} /></button>
+      </div>
       <div className="sem-list">
         ${sem.results.map(r => {
           const key = r.lid + ':' + r.minute;
@@ -3271,7 +3374,7 @@ function SearchPage({ player }) {
             <div className="sem-lec">${LECTURE_BY_ID[r.lid].title}</div>
             <div className="sem-sub">${t('semStarts', { m: r.minute })} · ${clipDurText(clipListenSecs(r))}</div>
             <button className="sem-share" onClick=${() => { if (sem) semantic.opened(sem.lg); copyLectureLink(r.lid, r.sec); }} aria-label=${t('copyLinkAt')} title=${t('copyLinkAt')}><${Icon} name="link" size=${16} /></button>
-            <p className="sem-q">«${r.quotes.join(' … ')}»</p>
+            ${r.quotes.length > 0 && html`<p className="sem-q">«${r.quotes.join(' … ')}»</p>`}
             <div className="sem-act">
               <button className="sem-play" onClick=${() => openSem(r)}><${Icon} name="play" size=${11} />${t('semPlay')}</button>
               <button className="sem-more" onClick=${() => { if (sem) semantic.opened(sem.lg); setSheet(r); }}>
@@ -3289,7 +3392,7 @@ function SearchPage({ player }) {
     // تعذّر البحث بعد الإعادة الصامتة: زر للإعادة، ونتائج الكلمات مطويّة تحته
     body = html`<div className="srch-home">
       <div className="sem-off sem-failed" role="status"><${Icon} name="infoCircle" size=${15} /><span>${t('semFail')}</span>
-        <button className="sem-play" onClick=${() => run(sq)}>${t('semRetry')}</button>
+        <button className="sem-play" onClick=${() => (searchUi.shared ? openShared() : run(sq))}>${t('semRetry')}</button>
       </div>
       ${keywordFold(res)}
     </div>`;
@@ -3528,7 +3631,7 @@ function CoursePage({ player, users }) {
           <span className="cn-play" aria-hidden="true"><${Icon} name="play" size=${14} /></span>
           <span className="cn-txt">
             <b>${listTitle(contId)}</b>
-            <small>${label + ' · ' + t('minutesLeft', { n: left })}</small>
+            <small>${progress.hasAny() || lap ? label + ' · ' + t('minutesLeft', { n: left }) : label}</small>
           </span>
         </button>`;
       })()}
@@ -4204,7 +4307,7 @@ function LecturePage({ id, variant, player }) {
 
   return html`<div className=${'page lecture' + (fast ? ' variant-fast' : '')}>
     <div className="topbar">
-      <${BackButton} to=${NAV.hashes[NAV.cur - 1] === '#/search' ? '#/search' : '#/course'} />
+      <${BackButton} to=${/^#\/(search$|r\/)/.test(NAV.hashes[NAV.cur - 1] || '') ? NAV.hashes[NAV.cur - 1] : '#/course'} />
       <div className="top-left"><${NameChip} badgeOnly /></div>
     </div>
 
@@ -6565,7 +6668,7 @@ function App() {
     <${Stars} />
     <audio ref=${player.audioRef} preload="none" controlsList="nodownload" />
     <${InAppHint} />
-    <${PageBoundary} key=${location.hash}>${page}<//>
+    <${PageBoundary} key=${route.page === 'search' ? 'search:' + (route.shared || '') : location.hash}>${page}<//>
     <${MiniPlayer} player=${player} route=${route} />
     <${TzDock} player=${player} />
     <${BottomNav} route=${route} />

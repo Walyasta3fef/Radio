@@ -657,6 +657,8 @@ const STRINGS = {
   copyLinkAt: 'نسخ رابط من هذه اللحظة',
   linkCopiedAt: 'تم نسخ الرابط من الدقيقة {t}',
   semAll: 'استمع للكل',
+  resultsLinkCopy: 'نسخ الرابط',
+  resultsLinkCopied: 'نُسخ الرابط',
   semClip: 'المقطع {n} من {total}',
   semNext: 'التالي',
   semLog: 'لتطوير البحث، تُحفظ الأسئلة ونتائجها دون أي بيانات تعرّفك.',

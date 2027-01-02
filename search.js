@@ -269,6 +269,7 @@ const search = (() => {
     get state() { return state; },
     get everReady() { return storage.get(SEARCH_READY_KEY) === '1'; },
     has: (lid) => !!(docs && docs[lid]),
+    minuteText: (lid, minute) => (docs && docs[lid] && docs[lid][minute - 1] ? docs[lid][minute - 1].o : ''),
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
   };
 })();
