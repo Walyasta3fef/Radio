@@ -274,11 +274,11 @@ function parseRoute() {
   if (h === '#/staff') return { page: 'staff' };
   if (h === '#/path') return { page: 'path' };
   if (h === '#/feedback') return { page: 'feedback' };
-  if (h === '#/search') return { page: 'search' };
-  // رابط نتائج بحث: يفتح صفحة البحث على المقاطع نفسها. يبقى في العنوان، فلا تضيع النتائج عند إعادة تحميل الصفحة
+  if (h === '#/search') { resultsLink.restore(); return { page: 'search' }; }
+  // رابط نتائج بحث: يفتح صفحة البحث على المقاطع نفسها، ثم يُنظَّف العنوان فورًا، فلا يبقى البحث فيه
   if (h.startsWith('#/r/')) {
     const code = h.slice(4);
-    return resultsLink.open(code) ? { page: 'search', shared: code } : routeTo('#/search', { page: 'search' });
+    return routeTo('#/search', resultsLink.open(code) ? { page: 'search', shared: code } : { page: 'search' });
   }
   if (h === '#/tz') return { page: 'tz' };
   // صفحة المشاهدة المنفصلة أُلغيت: روابطها القديمة تفتح القائمة على الكارت نفسه
@@ -3055,7 +3055,17 @@ const resultsLink = (() => {
     const p = parse(code);
     if (!p) return false;
     Object.assign(searchUi, { q: p.q, dq: p.q, sq: p.q, sem: null, note: null, open: {}, full: {}, kwOpen: false, focus: false, shared: p.clips, sharedCode: code });
+    tab(code);
     return true;
+  }
+  // الرابط المفتوح يُحفظ في هذا التبويب وحده، فتبقى النتائج عند إعادة تحميل الصفحة، ويُمسح مع إغلاق التبويب أو عند بحث جديد
+  const TAB_KEY = 'sharedResults';
+  function tab(code) {
+    try { if (code) sessionStorage.setItem(TAB_KEY, code); else sessionStorage.removeItem(TAB_KEY); } catch (e) {}
+  }
+  function restore() {
+    if (searchUi.q || searchUi.sharedCode) return;
+    try { const code = sessionStorage.getItem(TAB_KEY); if (code && !open(code)) tab(null); } catch (e) {}
   }
 
   // كلام الجملة من التفريغ: في موضعه، وإلا فحيث تطابق البصمة في الدقيقة نفسها، وإلا فلا تظهر
@@ -3080,7 +3090,7 @@ const resultsLink = (() => {
       return copyText(make(q, list)).then(() => flashToast(t('resultsLinkCopied')), () => {});
     });
   }
-  return { make, open, results, copy };
+  return { make, open, restore, forget: () => tab(null), results, copy };
 })();
 
 // =====================
@@ -3225,7 +3235,7 @@ function SearchPage({ player }) {
   // بحث جديد أو مسح: لم تعد الصفحة صفحة الرابط
   const leaveShared = () => {
     searchUi.shared = null; searchUi.sharedCode = null; setSharedBusy(false);
-    if (location.hash.startsWith('#/r/')) routeTo('#/search');
+    resultsLink.forget();
   };
   useEffect(() => {
     searchUi.q = q;
@@ -4307,7 +4317,7 @@ function LecturePage({ id, variant, player }) {
 
   return html`<div className=${'page lecture' + (fast ? ' variant-fast' : '')}>
     <div className="topbar">
-      <${BackButton} to=${/^#\/(search$|r\/)/.test(NAV.hashes[NAV.cur - 1] || '') ? NAV.hashes[NAV.cur - 1] : '#/course'} />
+      <${BackButton} to=${NAV.hashes[NAV.cur - 1] === '#/search' ? '#/search' : '#/course'} />
       <div className="top-left"><${NameChip} badgeOnly /></div>
     </div>
 
